@@ -25,6 +25,51 @@ class ProtocolTest {
         assertFalse(denied(400, "unsupported platform"))
     }
 
+    @Test fun burstFramesWaitForTheNextRealMillisecond() {
+        var ns = 0L
+        val waits = mutableListOf<Long>()
+        val clock = PictureClock({ ns }, { waits.add(it); ns += it }, 4_000_000_000_000L)
+        ns = 591_100_000
+        val first = clock.next()
+        ns = 591_920_000
+        val second = clock.next()
+        assertEquals(first.first + 1, second.first)
+        assertEquals(592_000L, second.second)
+        assertEquals(listOf(80_000L), waits)
+        ns = 625_000_000
+        assertEquals(4_000_000_000_625L, clock.next().first)
+        assertEquals(1, waits.size)
+    }
+
+    @Test fun earlyWakeStillMatchesTheEmbeddedTimestamp() {
+        var ns = 0L
+        var wakes = 0
+        val clock = PictureClock({ ns }, { if (wakes++ > 0) ns += it }, 3_950_123_456_788L)
+        clock.next()
+        val (stamp, elapsed) = clock.next()
+        assertEquals(2, wakes)
+        val sample = SkydiveFrames.timedSample(ByteBuffer.wrap(byteArrayOf(0,0,1,101,1)), stamp, elapsed)
+        sample.position(23)
+        val seconds = sample.int.toLong() and 0xffffffffL
+        val millis = ((sample.int.toLong() and 0xffffffffL) * 1000) shr 32
+        assertEquals(stamp, seconds * 1000 + millis)
+    }
+
+    @Test fun usageAndRateLimitsAreNotAccountDenials() {
+        val quota = SkydiveSignaling.Status(403, "usage_limit_reached".byteInputStream())
+        assertFalse(quota.accessDenied())
+        assertEquals("quota",quota.category)
+        assertTrue(quota.userMessage().contains("usage limit"))
+        val rate = SkydiveSignaling.Status(429, "private detail".byteInputStream())
+        assertFalse(rate.accessDenied())
+        assertEquals("rate_limit",rate.category)
+        assertFalse(rate.userMessage().contains("private detail"))
+        val unavailable = SkydiveSignaling.Status(503,null)
+        assertTrue(unavailable.userMessage().contains("service unavailable"))
+        assertTrue(SkydiveSignaling.Status(403,null).accessDenied())
+        assertTrue(SkydiveSignaling.Status(401,null).userMessage().contains("Sign in again"))
+    }
+
     @Test fun timing() {
         val prefix = byteArrayOf(0,0,0,1,103,12,0,0,1,104,4)
         val slice = byteArrayOf(0,0,0,1,101,99,11)

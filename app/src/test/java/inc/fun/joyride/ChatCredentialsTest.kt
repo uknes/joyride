@@ -52,6 +52,18 @@ class ChatCredentialsTest {
         assertEquals(mapOf("Authorization" to "Bearer other"), headers(ChatCredentials.exchanged(tokens("other"))))
     }
 
+    @Test fun retriesNeverReuseABearerFromAnUnrelatedWorkspace() {
+        val first = ChatCredentials.exchanged(tokens(jwt("company")))
+        val renewed = ChatCredentials.exchanged(tokens("renewed", jwt("company")))
+        val personal = ChatCredentials.exchanged(tokens(jwt("personal")))
+        assertTrue(first.canRetryWith(renewed))
+        assertFalse(first.canRetryWith(personal))
+        val opaque = ChatCredentials.exchanged(tokens("opaque"))
+        assertTrue(opaque.canRetryWith(ChatCredentials.exchanged(tokens("opaque"))))
+        assertFalse(opaque.canRetryWith(ChatCredentials.exchanged(tokens("another"))))
+        assertFalse(opaque.canRetryWith(first))
+    }
+
     @Test fun bearerWorkspaceTakesPrecedenceOverOtherHints() {
         val selected = ChatCredentials.exchanged(tokens(jwt("active"), jwt("other")))
         assertEquals("active", selected.accountId)

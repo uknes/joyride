@@ -5,6 +5,7 @@ import android.media.projection.MediaProjection
 import android.os.*
 import android.util.Log
 import inc.`fun`.joyride.ChatLogin
+import inc.`fun`.joyride.ChatCredentials
 import kotlinx.coroutines.*
 import org.webrtc.audio.JavaAudioDeviceModule
 import org.json.JSONObject
@@ -71,6 +72,8 @@ internal class SkydivePeer(private val owner: SkydiveForeground, private val tas
             SkydiveCalls.Outcome.FAILED -> finish("Session declined or interrupted")
             SkydiveCalls.Outcome.ACCESS_DENIED -> finish("Skydive access denied", denied = true)
             SkydiveCalls.Outcome.CONNECTION_LOST -> finish("Connection recovery timed out")
+            SkydiveCalls.Outcome.QUOTA -> finish("Skydive usage limit reached. Try after your allowance resets.")
+            SkydiveCalls.Outcome.RATE_LIMIT -> finish("Skydive rate limited. Try again later.")
         }
     }, owner::dispatch)
     private fun finish(reason: String?, denied: Boolean = false) {
@@ -190,14 +193,17 @@ internal class SkydivePeer(private val owner: SkydiveForeground, private val tas
                 if (closed) return@launch
                 stage = "Sign-in or signaling"
                 val answer = withContext(Dispatchers.IO) {
-                    var refresh = false
-                    val signal = SkydiveSignaling({ login.access(refresh) }, SystemClock::elapsedRealtime,
+                    var current: ChatCredentials? = null
+                    var rejected: ChatCredentials? = null
+                    val signal = SkydiveSignaling({ remaining ->
+                        login.access(rejected, remaining).also { current = it }
+                    }, SystemClock::elapsedRealtime,
                         owner.signalingTimeout, Dispatchers.IO.asExecutor()).also { exchange = it }
                     if (closed) error("Stopped")
                     try { signal.answer(sdp, ink) }
                     catch (e: SkydiveSignaling.Status) {
                         if (e.code != 401 || closed) throw e
-                        refresh = true
+                        rejected = checkNotNull(current)
                         signal.answer(sdp, ink)
                     }
                 }
@@ -207,7 +213,18 @@ internal class SkydivePeer(private val owner: SkydiveForeground, private val tas
                 Description().also { peer.setRemoteDescription(it,
                     SessionDescription(SessionDescription.Type.ANSWER, answer.sdp())) }.await(owner.sdpTimeout)
             } catch (e: SkydiveSignaling.Status) {
-                finish("Skydive HTTP ${e.code} ${e.category}", e.accessDenied())
+                finish(e.userMessage(), e.accessDenied())
+            } catch (e: ChatLogin.Denied) {
+                finish("Sign-in required. Switch account or sign in again.")
+            } catch (e: ChatLogin.ExchangeFailed) {
+                finish(when (e.status) {
+                    400, 401, 403 -> "Sign-in refresh rejected. Sign in again."
+                    429 -> "Sign-in rate limited. Try again later."
+                    in 500..599 -> "Sign-in service unavailable. Try again later."
+                    else -> "Sign-in failed (HTTP ${e.status})"
+                })
+            } catch (e: java.net.SocketTimeoutException) {
+                finish("$stage timed out")
             } catch (e: Exception) {
                 Log.w("Joyride", "$stage failed: " + e.javaClass.simpleName)
                 finish("$stage failed")

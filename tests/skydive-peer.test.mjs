@@ -24,6 +24,11 @@ function harness() {
   });
   runInContext(source, context);
   const post = (type, value, id) => context.receiveNative({type, value, id});
+  const pump = async (type,value,id) => {
+    context.takeMessage = () => JSON.stringify({type,value,id});
+    context.pump();
+    await new Promise(resolve => setImmediate(resolve));
+  };
   const start = async () => {
     await post('start', {task:'', id:'test', ink:true});
     await post('event', JSON.stringify({type:'session.created', session:{id:'test'}}));
@@ -38,7 +43,7 @@ function harness() {
     alarms.delete(id);
     await post('alarm', undefined, id);
   };
-  return {post, start, frame, picture, expire, alarms, ends, sent, calls, ready:() => ready};
+  return {post, pump, start, frame, picture, expire, alarms, ends, sent, calls, ready:() => ready};
 }
 
 test('Android bridge recovers the same voice session, discards cached pictures and does not replay input', async () => {
@@ -76,7 +81,7 @@ test('Android bridge reports a bounded recovery timeout distinctly and will not 
   await h.start();
   await h.post('connection','disconnected');
   await h.expire();
-  assert.deepEqual(h.ends, [[true,false,true]]);
+  assert.deepEqual(h.ends, [[true,false,true,'']]);
   await h.post('connection','connected');
   assert.equal(h.ready(), 1);
   assert.equal(h.alarms.size, 0);
@@ -91,4 +96,25 @@ test('startup stages have separate budgets; session and recovery limits remain u
   assert.ok(t.skydiveSignalingMs > t.skydiveHandshakeMs);
   assert.ok(t.skydiveStartupMs >= t.skydiveIceGatherMs + t.skydiveSignalingMs + 2*t.skydiveSdpMs);
   assert.ok(t.skydiveStartupMs < t.skydiveCallMs);
+});
+
+
+test('the embedded pump distinguishes usage exhaustion, access refusal and rate limits', async () => {
+  for (const [code, expected] of [
+    ['quota_exceeded', [true,false,false,'quota']],
+    ['usage_limit_reached', [true,false,false,'quota']],
+    ['rate_limit_exceeded', [true,false,false,'rate']],
+    ['access_denied', [true,true,false,'']],
+  ]) {
+    const h = harness();
+    await h.post('start', {task:'', id:'test'});
+    await h.pump('event', JSON.stringify({type:'error', error:{code}}));
+    assert.deepEqual(h.ends, [expected]);
+    assert.equal(h.ready(), 0);
+    assert.deepEqual(h.sent, []);
+  }
+  const active = harness();
+  await active.start();
+  await active.pump('event', JSON.stringify({type:'error',error:{code:'quota_exceeded'}}));
+  assert.deepEqual(active.ends, [[true,false,false,'quota']]);
 });

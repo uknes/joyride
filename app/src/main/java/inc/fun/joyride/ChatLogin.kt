@@ -2,12 +2,15 @@ package inc.`fun`.joyride
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties.*
 import android.util.Base64
 import org.json.JSONObject
 import java.net.*
 import java.security.*
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 import javax.crypto.*
 import javax.crypto.spec.GCMParameterSpec
 import javax.net.ssl.HttpsURLConnection
@@ -17,6 +20,8 @@ class ChatLogin(context: Context) {
     companion object {
         // Finish before Android's three-minute shortService limit, including the last socket read.
         private const val CALLBACK_TIMEOUT_MS = 170_000L
+        private val refreshLock = ReentrantLock()
+        private val sessionLock = Any()
         const val RETURN_SCHEME = "inc.fun.joyride.signin"
     }
 
@@ -38,7 +43,7 @@ class ChatLogin(context: Context) {
         }
     }
 
-    fun signOut() {
+    fun signOut() = synchronized(sessionLock) {
         store.edit().clear().apply()
         KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(alias)
     }
@@ -131,44 +136,84 @@ class ChatLogin(context: Context) {
     class Denied : Exception()
     class ExchangeFailed(val status: Int) : Exception()
 
-    private fun readSession(): JSONObject {
-        val data = Base64.decode(store.getString("session", ""), Base64.NO_WRAP)
+    private fun readSession(): JSONObject = synchronized(sessionLock) {
+        decodeSession(store.getString("session", "") ?: "")
+    }
+
+    private fun decodeSession(encoded: String): JSONObject {
+        val data = Base64.decode(encoded, Base64.NO_WRAP)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, data.copyOf(12)))
         return JSONObject(String(cipher.doFinal(data, 12, data.size - 12)))
     }
 
-    internal fun access(refresh: Boolean): ChatCredentials {
-        val auth = readSession()
-        val credentials = ChatCredentials.stored(auth)
-        if (!refresh && auth.getLong("expires") > System.currentTimeMillis() + 60_000)
-            return credentials
-        return exchange(mapOf("grant_type" to "refresh_token", "refresh_token" to auth.getString("refresh_token")), credentials)
+    internal fun access(rejected: ChatCredentials?, budgetMs: Int): ChatCredentials {
+        val deadline = SystemClock.elapsedRealtime() + budgetMs
+        if (!refreshLock.tryLock(remaining(deadline).toLong(), TimeUnit.MILLISECONDS))
+            throw SocketTimeoutException("Sign-in refresh timed out")
+        try {
+            // Re-read after acquiring the lock: another peer may have rotated
+            // the refresh token while this peer was waiting.
+            val (encoded, auth) = synchronized(sessionLock) {
+                val saved = store.getString("session", null) ?: throw Denied()
+                saved to decodeSession(saved)
+            }
+            val credentials = ChatCredentials.stored(auth)
+            if (rejected != null && !rejected.canRetryWith(credentials)) throw Denied()
+            val valid = auth.getLong("expires") > System.currentTimeMillis() + 60_000
+            if (valid && (rejected == null || rejected.token != credentials.token)) return credentials
+            return exchange(mapOf("grant_type" to "refresh_token", "refresh_token" to auth.getString("refresh_token")),
+                credentials, deadline, encoded)
+        } finally { refreshLock.unlock() }
     }
 
-    private fun exchange(fields: Map<String, String>, refreshing: ChatCredentials? = null): ChatCredentials {
+    private fun remaining(deadline: Long): Int {
+        val ms = deadline - SystemClock.elapsedRealtime()
+        if (ms <= 0) throw SocketTimeoutException("Sign-in exchange timed out")
+        return ms.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    private fun exchange(fields: Map<String, String>, refreshing: ChatCredentials? = null,
+                         deadline: Long = SystemClock.elapsedRealtime() + 30_000,
+                         expectedSession: String? = null): ChatCredentials {
         val request = URL("$issuer/oauth/token").openConnection() as HttpsURLConnection
         try {
             request.instanceFollowRedirects = false
-            request.connectTimeout = 10000
-            request.readTimeout = 15000
+            request.connectTimeout = minOf(10000, remaining(deadline))
+            request.readTimeout = minOf(15000, remaining(deadline))
             request.requestMethod = "POST"
             request.doOutput = true
             request.setRequestProperty("Content-Type","application/x-www-form-urlencoded")
             val body = (fields + ("client_id" to client)).entries.joinToString("&") { (k,v) -> "$k=${Uri.encode(v)}" }
             request.outputStream.use { it.write(body.toByteArray()) }
+            request.readTimeout = minOf(15000, remaining(deadline))
             val status = request.responseCode
             if (status != 200) throw ExchangeFailed(status)
-            val result = request.inputStream.use { JSONObject(String(it.readNBytes(131072))) }
+            val result = request.inputStream.use { input ->
+                val bytes = java.io.ByteArrayOutputStream()
+                val chunk = ByteArray(4096)
+                while (true) {
+                    request.readTimeout = minOf(15000, remaining(deadline))
+                    val n = input.read(chunk)
+                    if (n < 0) break
+                    if (bytes.size() + n > 131072) throw java.io.IOException("Oversized sign-in response")
+                    bytes.write(chunk, 0, n)
+                }
+                JSONObject(bytes.toString("UTF-8"))
+            }
             val access = ChatCredentials.exchanged(result, refreshing)
             val auth = JSONObject().put("access_token", access.token)
                 .put("account_id", access.accountId)
                 .put("refresh_token", result.optString("refresh_token").ifEmpty { fields["refresh_token"] })
                 .put("expires", System.currentTimeMillis() + result.optLong("expires_in", 3600) * 1000)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, key())
-            val bytes = cipher.iv + cipher.doFinal(auth.toString().toByteArray())
-            check(store.edit().putString("session", Base64.encodeToString(bytes, Base64.NO_WRAP)).commit())
+            synchronized(sessionLock) {
+                // Sign-out or a new browser login wins over a late refresh.
+                if (expectedSession != null && store.getString("session", null) != expectedSession) throw Denied()
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.ENCRYPT_MODE, key())
+                val bytes = cipher.iv + cipher.doFinal(auth.toString().toByteArray())
+                check(store.edit().putString("session", Base64.encodeToString(bytes, Base64.NO_WRAP)).commit())
+            }
             return access
         } finally { request.disconnect() }
     }

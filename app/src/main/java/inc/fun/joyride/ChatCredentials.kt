@@ -5,6 +5,11 @@ import java.util.Base64
 
 /** Keep the bearer and its workspace together, including on a 401 retry. */
 internal class ChatCredentials private constructor(val token: String, val accountId: String?) {
+    // A rejected peer must not inherit a different account's bearer. Without
+    // a workspace hint, only the exact same credential can be retried.
+    fun canRetryWith(candidate: ChatCredentials): Boolean =
+        accountId == candidate.accountId && (accountId != null || token == candidate.token)
+
     companion object {
         private val accountFormat = Regex("[A-Za-z0-9_-]{1,128}")
 

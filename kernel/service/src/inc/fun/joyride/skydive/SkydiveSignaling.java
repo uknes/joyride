@@ -40,22 +40,41 @@ final class SkydiveSignaling implements AutoCloseable {
         }
 
         boolean accessDenied() {
-            return code == 403 || (code == 400 && "entitlement".equals(category));
+            return !"quota".equals(category) && !"rate_limit".equals(category)
+                && (code == 403 || (code == 400 && "entitlement".equals(category)));
+        }
+
+        String userMessage() {
+            if ("quota".equals(category)) return "Skydive usage limit reached. Try after your allowance resets.";
+            if ("rate_limit".equals(category)) return "Skydive rate limited (HTTP " + code + "). Try again later.";
+            if (code == 401) return "Skydive sign-in rejected. Sign in again.";
+            if (accessDenied()) return "Skydive access denied";
+            if (code >= 500 && code <= 599) return "Skydive service unavailable (HTTP " + code + "). Try again later.";
+            return "Skydive HTTP " + code + (category.isEmpty() ? "" : " " + category);
         }
 
         // Emit only local constants. A validation message can echo any
         // part of the request. Never forward it to RPC, logs or traces.
         private static String category(int code, InputStream detail) {
-            if (code == 401 || code == 403) return "access";
-            if (code != 400) return "";
-            if (detail == null) return "empty";
+            if (code == 401) return "access";
+            if (code != 400 && code != 403 && code != 429) return "";
+            String fallback = code == 429 ? "rate_limit" : code == 403 ? "access" : "empty";
+            if (detail == null) return fallback;
             try (detail) {
                 byte[] bytes = detail.readNBytes(8192);
                 String message = new String(bytes, StandardCharsets.UTF_8).toLowerCase(java.util.Locale.ROOT);
-                if (message.isBlank()) return "empty";
-                if (message.contains("<html")) return "html";
-                if (message.contains("platform") || message.contains("macos") || message.contains("android")) return "platform";
+                if (message.isBlank()) return fallback;
+                if (message.contains("<html")) return code == 400 ? "html" : fallback;
                 String words = message.replace('_', ' ').replace('-', ' ');
+                if (words.contains("quota exceeded") || words.contains("quota exhausted")
+                        || words.contains("insufficient quota") || words.contains("out of usage")
+                        || words.contains("usage limit reached") || words.contains("usage limit exceeded")
+                        || words.contains("usage limit has been reached"))
+                    return "quota";
+                if (code == 429 || words.contains("rate limit exceeded") || words.contains("too many requests"))
+                    return "rate_limit";
+                if (code == 403) return "access";
+                if (message.contains("platform") || message.contains("macos") || message.contains("android")) return "platform";
                 if (words.contains("entitlement") || words.contains("access denied")
                         || words.contains("no access") || words.contains("not have access")
                         || words.contains("n’t have access") || words.contains("n't have access")
@@ -74,13 +93,13 @@ final class SkydiveSignaling implements AutoCloseable {
                 if (message.contains("missing") || message.contains("required") || message.contains("validation"))
                     return "schema";
                 return message.stripLeading().startsWith("{") ? "json" : "other";
-            } catch (IOException ignored) { return "unreadable"; }
+            } catch (IOException ignored) { return fallback; }
         }
     }
 
     private final Login login;
     private final LongSupplier clock;
-    private final int budget;
+    private final long deadline;
     private final java.util.concurrent.Executor cleanup;
     private volatile boolean closed;
     private volatile HttpsURLConnection pending;
@@ -89,7 +108,7 @@ final class SkydiveSignaling implements AutoCloseable {
         this.cleanup = cleanup;
         this.login = login;
         this.clock = clock;
-        this.budget = budget;
+        this.deadline = clock.getAsLong() + budget;
     }
 
     static JSONObject offer(String sdp) throws Exception {
@@ -137,7 +156,6 @@ final class SkydiveSignaling implements AutoCloseable {
     }
 
     public Answer answer(String sdp, boolean ink) throws Exception {
-        long deadline = clock.getAsLong() + budget;
         byte[] body = offer(sdp, PROTOTYPE_PLATFORM, ink).toString().getBytes(StandardCharsets.UTF_8);
         ChatCredentials credential = login.current(remaining(deadline));
         HttpsURLConnection request = (HttpsURLConnection) new URL("https://chatgpt.com/realtime/sd").openConnection();
@@ -160,7 +178,8 @@ final class SkydiveSignaling implements AutoCloseable {
             }
             request.setReadTimeout(remaining(deadline));
             int status = request.getResponseCode();
-            if (status / 100 != 2) throw new Status(status, status == 400 ? request.getErrorStream() : null);
+            if (status / 100 != 2) throw new Status(status,
+                    status == 400 || status == 403 || status == 429 ? request.getErrorStream() : null);
             try (var in = request.getInputStream()) {
                 ByteArrayOutputStream bytes = new ByteArrayOutputStream();
                 byte[] chunk = new byte[4096];
