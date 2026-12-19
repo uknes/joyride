@@ -26,7 +26,7 @@ const timers = {setTimeout(ms, _, {signal}) {
 }};
 const Buffer = {byteLength: utf8Size};
 const console = {error() {}};
-function finish(error) { endCall(Boolean(error), error?.code === 'SKYDIVE_ACCESS'); }
+function finish(error) { endCall(Boolean(error), error?.code === 'SKYDIVE_ACCESS', error?.code === 'SKYDIVE_CONNECTION'); }
 function call(_, {method, params}) {
   if (method === 'skydive_frame') return Promise.resolve(picture);
   if (method === 'skydive_key_frame' || method === 'skydive_stop') return Promise.resolve(true);
@@ -65,6 +65,10 @@ async function receiveNative({type, value, id}) {
   } else if (type === 'frame') {
     picture = {...value, mimeType:'video/avc',data:true};
     await stream.next({video:true});
+  } else if (type === 'connection') {
+    // No previous picture may be reused on either edge of an interruption.
+    picture = undefined;
+    session?.connection(value);
   } else if (type === 'event') {
     await session.receive(value);
   } else if (type === 'interrupt') stream?.redirect({forgetPictures:true});

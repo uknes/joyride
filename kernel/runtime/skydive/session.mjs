@@ -61,10 +61,12 @@ export function typedSession({instruction, voice = false, send, ready, close, co
     if (results.size > 65536) throw Error('Command session limit reached');
     send({...body, event_id});
   }
-  function deadline(reason = 'Skydive input handshake timed out') {
+  function deadline(reason = 'Skydive input handshake timed out', code) {
     const timer = setTimeout(() => {
       stop();
-      close(Error(reason));
+      const error = Error(reason);
+      if (code) error.code = code;
+      close(error);
     }, timing.transport.skydiveHandshakeMs);
     timer.unref();
     return timer;
@@ -85,7 +87,7 @@ export function typedSession({instruction, voice = false, send, ready, close, co
       if (disconnected) return;
       disconnected = true;
       reconnect = Promise.withResolvers();
-      timeout = deadline('Skydive peer disconnected');
+      timeout = deadline('Skydive peer disconnected', 'SKYDIVE_CONNECTION');
       linkChanged(false);
     } else if (['failed','disconnected','closed'].includes(state)) {
       stop();

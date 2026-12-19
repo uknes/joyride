@@ -36,7 +36,7 @@ internal class Description : SdpObserver {
     override fun onSetSuccess() { result.complete(null) }
     override fun onCreateFailure(message: String) { result.completeExceptionally(IllegalStateException()) }
     override fun onSetFailure(message: String) = onCreateFailure(message)
-    suspend fun await() = withTimeout(10_000) { result.await() }
+    suspend fun await(timeoutMs: Long = 10_000) = withTimeout(timeoutMs) { result.await() }
 }
 
 internal class SkydivePeer(private val owner: SkydiveForeground, private val task: String,
@@ -60,11 +60,17 @@ internal class SkydivePeer(private val owner: SkydiveForeground, private val tas
     @Volatile private var exchange: SkydiveSignaling? = null
     @Volatile private var closed = false
     @Volatile private var live = false
+    @Volatile private var networkState = PeerConnectionState.NEW
+    @Volatile var transportAvailable = false
+        private set
+    // Owned by the main thread. WebRTC callbacks may arrive in bursts.
+    private var recovering = false
     private val calls = SkydiveCalls(owner, ::send, ::activate, { outcome ->
         when (outcome) {
             SkydiveCalls.Outcome.FINISHED -> finish(null)
             SkydiveCalls.Outcome.FAILED -> finish("Session declined or interrupted")
             SkydiveCalls.Outcome.ACCESS_DENIED -> finish("Skydive access denied", denied = true)
+            SkydiveCalls.Outcome.CONNECTION_LOST -> finish("Connection recovery timed out")
         }
     }, owner::dispatch)
     private fun finish(reason: String?, denied: Boolean = false) {
@@ -82,8 +88,38 @@ internal class SkydivePeer(private val owner: SkydiveForeground, private val tas
 
     private val events = object : PeerEvents() {
         override fun onConnectionChange(state: PeerConnectionState) {
-            if (state == PeerConnectionState.FAILED || state == PeerConnectionState.DISCONNECTED ||
-                state == PeerConnectionState.CLOSED) finish("Connection lost")
+            networkState = state
+            when (state) {
+                PeerConnectionState.DISCONNECTED -> {
+                    transportAvailable = false
+                    main.post {
+                        if (closed) return@post
+                        // A startup interruption is not an established session to resume.
+                        if (!live) { finish("Connection lost during startup"); return@post }
+                        if (recovering) return@post
+                        recovering = true
+                        owner.connectionChanged(false, voice)
+                        calls.post("connection", "disconnected")
+                    }
+                }
+                PeerConnectionState.CONNECTED -> {
+                    main.post {
+                        if (closed) return@post
+                        // Check the current state, not just a queued notification.
+                        if (networkState != PeerConnectionState.CONNECTED) return@post
+                        transportAvailable = true
+                        if (!recovering) return@post
+                        recovering = false
+                        calls.post("connection", "connected")
+                        owner.connectionChanged(true, voice)
+                    }
+                }
+                PeerConnectionState.FAILED, PeerConnectionState.CLOSED -> {
+                    transportAvailable = false
+                    finish("Connection lost")
+                }
+                else -> Unit
+            }
         }
     }
     private val listener = object : DataChannel.Observer {
@@ -105,7 +141,7 @@ internal class SkydivePeer(private val owner: SkydiveForeground, private val tas
                 initialize(owner)
                 val context = EglBase.create().also { egl = it }.eglBaseContext
                 val encoder = SkydiveVideo(context, { owner.generation }, { epoch, stamp, w, h ->
-                    if (live && !closed) main.post {
+                    if (live && !closed && transportAvailable) main.post {
                         if (!closed && owner.frame(epoch, stamp, w, h)) calls.post("frame", JSONObject()
                             .put("input_window", epoch).put("frame_id", stamp).put("input_video_capture_ntp_ms", stamp)
                             .put("width", w).put("height", h))
@@ -145,9 +181,10 @@ internal class SkydivePeer(private val owner: SkydiveForeground, private val tas
                 channel = peer.createDataChannel("", DataChannel.Init().apply { negotiated = true; id = 0 })
                 channel!!.registerObserver(listener)
                 stage = "Offer"
-                val offer = Description().also { peer.createOffer(it, MediaConstraints()) }.await()!!
-                Description().also { peer.setLocalDescription(it, offer) }.await()
-                withTimeout(5000) { events.gathered.await() }
+                val offer = Description().also { peer.createOffer(it, MediaConstraints()) }.await(owner.sdpTimeout)!!
+                Description().also { peer.setLocalDescription(it, offer) }.await(owner.sdpTimeout)
+                stage = "ICE gathering"
+                withTimeout(owner.iceGatherTimeout) { events.gathered.await() }
                 val sdp = peer.localDescription.description
                 check(sdp.contains("H264/"))
                 if (closed) return@launch
@@ -155,7 +192,7 @@ internal class SkydivePeer(private val owner: SkydiveForeground, private val tas
                 val answer = withContext(Dispatchers.IO) {
                     var refresh = false
                     val signal = SkydiveSignaling({ login.access(refresh) }, SystemClock::elapsedRealtime,
-                        owner.handshake, Dispatchers.IO.asExecutor()).also { exchange = it }
+                        owner.signalingTimeout, Dispatchers.IO.asExecutor()).also { exchange = it }
                     if (closed) error("Stopped")
                     try { signal.answer(sdp, ink) }
                     catch (e: SkydiveSignaling.Status) {
@@ -168,7 +205,7 @@ internal class SkydivePeer(private val owner: SkydiveForeground, private val tas
                 stage = "Answer"
                 calls.post("start", JSONObject().put("id", answer.id()).put("task", task).put("ink", ink))
                 Description().also { peer.setRemoteDescription(it,
-                    SessionDescription(SessionDescription.Type.ANSWER, answer.sdp())) }.await()
+                    SessionDescription(SessionDescription.Type.ANSWER, answer.sdp())) }.await(owner.sdpTimeout)
             } catch (e: SkydiveSignaling.Status) {
                 finish("Skydive HTTP ${e.code} ${e.category}", e.accessDenied())
             } catch (e: Exception) {
@@ -207,7 +244,7 @@ internal class SkydivePeer(private val owner: SkydiveForeground, private val tas
                 val sink = video!!.capturerObserver
                 capturer.initialize(helper, owner, object : CapturerObserver by sink {
                     override fun onFrameCaptured(frame: VideoFrame) {
-                        if (live && !closed && owner.generation >= 0) sink.onFrameCaptured(frame)
+                        if (live && !closed && transportAvailable && owner.generation >= 0) sink.onFrameCaptured(frame)
                     }
                 })
                 capture = capturer
@@ -224,6 +261,7 @@ internal class SkydivePeer(private val owner: SkydiveForeground, private val tas
 
     override fun close() {
         closed = true
+        transportAvailable = false
         live = false
         exchange?.close()
         calls.close()

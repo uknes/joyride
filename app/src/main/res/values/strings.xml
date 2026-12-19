@@ -22,6 +22,7 @@
     <string name="manual_widget">Touch and hold an empty spot on your Home screen, then choose Widgets → Joyride → Start Joyride.</string>
     <!-- The animation paints each dot independently. -->
     <string name="connecting" tools:ignore="TypographyEllipsis">Connecting...</string>
+    <string name="reconnecting">Reconnecting…</string>
     <string name="listening">Listening</string>
     <string name="voice_greeting">"Let's ride!"</string>
     <string name="working">Working</string>

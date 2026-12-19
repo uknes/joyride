@@ -27,8 +27,11 @@ class SkydiveForeground : android.app.Service() {
     private val timing by lazy { JSONObject(assets.open("skydive/timing.json").bufferedReader()
         .use { it.readText() }) }
     private val transport get() = timing.getJSONObject("transport")
-    val handshake get() = transport.getInt("skydiveHandshakeMs")
-    private val deadline = Runnable { end("Connection timed out") }
+    val iceGatherTimeout get() = transport.getLong("skydiveIceGatherMs")
+    val sdpTimeout get() = transport.getLong("skydiveSdpMs")
+    val signalingTimeout get() = transport.getInt("skydiveSignalingMs")
+    private var linkPaused = false
+    private val deadline = Runnable { end("Connection startup timed out") }
     private val start = SystemClock.elapsedRealtime()
     private lateinit var ax: SkydiveWindows
     private lateinit var screen: Rect
@@ -77,7 +80,7 @@ class SkydiveForeground : android.app.Service() {
             StartWidget.refresh(this)
             check(ax.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME))
             peer = SkydivePeer(this, task, projection, captureSize()).also { it.start() }
-            main.postDelayed(deadline, handshake.toLong())
+            main.postDelayed(deadline, transport.getLong("skydiveStartupMs"))
             main.postDelayed({ end(getString(R.string.pill_timeout), timedOut = true) },
                 transport.getLong("skydiveCallMs"))
         } catch (_: Exception) { end("Could not start screen sharing. Check app control and try again.") }
@@ -88,9 +91,28 @@ class SkydiveForeground : android.app.Service() {
         if (active !== this) return
         main.removeCallbacks(deadline)
         controls?.connected(voice)
-        MainActivity.update(getString(if (voice) R.string.listening else R.string.working))
+        if (linkPaused) {
+            controls?.targetChanged(false)
+            MainActivity.update(getString(R.string.reconnecting))
+        } else {
+            MainActivity.update(getString(if (voice) R.string.listening else R.string.working))
+        }
         observe()
         Log.i("Joyride", "Connected in ${SystemClock.elapsedRealtime()-start} ms")
+    }
+
+    // Main thread. Retire every picture, editor binding and held gesture on
+    // either edge of a connection interruption; only a new frame can authorize input.
+    fun connectionChanged(available: Boolean, voice: Boolean) {
+        if (active !== this || linkPaused == !available) return
+        linkPaused = !available
+        ax.clearBinding()
+        w = 0
+        h = 0
+        controls?.targetChanged(available && target != null)
+        interruptInput()
+        MainActivity.update(getString(if (!available) R.string.reconnecting
+            else if (voice) R.string.listening else R.string.working))
     }
 
     private fun captureSize() = SkydiveVideo.captureSize(screen.width(), screen.height())
@@ -114,19 +136,19 @@ class SkydiveForeground : android.app.Service() {
             h = 0
             peer?.resize(captureSize())
         }
-        controls?.targetChanged(next != null)
+        controls?.targetChanged(next != null && !linkPaused)
         target = next
         interruptInput()
     }
 
     fun interruptInput() {
-        generation = if (target == null) -1L else ++serial
+        generation = if (target == null || linkPaused) -1L else ++serial
         gesture?.cancel()
         peer?.interrupt()
     }
 
     fun frame(epoch: Long, stamp: Long, width: Int, height: Int): Boolean {
-        if (active !== this || epoch != generation || epoch < 0) return false
+        if (active !== this || linkPaused || peer?.transportAvailable != true || epoch != generation || epoch < 0) return false
         // The encoder can still have a picture from the previous orientation queued.
         if ((width > height) != (screen.width() > screen.height())) return false
         if (w != 0 && (w != width || h != height)) {
@@ -150,6 +172,7 @@ class SkydiveForeground : android.app.Service() {
             gesture?.cancel(p.optLong("gesture_id", -1))
             return done(true)
         }
+        if (linkPaused || peer?.transportAvailable != true) return done(false)
         observe()
         val window = target ?: return done(false)
         if (p.optLong("input_window", -1) != generation || w == 0) return done(false)
