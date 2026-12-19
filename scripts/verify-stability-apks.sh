@@ -19,11 +19,11 @@ test_badging=$("$tools/aapt" dump badging "$test")
 grep -F "package: name='inc.fun.joyride.debug.test'" <<< "$test_badging"
 # The Android test APK must use the same signer as the candidate.
 cert() {
-    "$tools/apksigner" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'
+    "$tools/apksigner" verify --print-certs "$1" | sed -nE 's/^(Signer #1|V[0-9.]+ Signer):? certificate SHA-256 digest: ([[:xdigit:]]{64})$/\2/p' | sort -u
 }
 app_cert=$(cert "$app")
 test_cert=$(cert "$test")
-[[ -n "$app_cert" && "$app_cert" == "$test_cert" ]]
+[[ "$app_cert" =~ ^[[:xdigit:]]{64}$ && "$app_cert" == "$test_cert" ]]
 
 mkdir -p stability-dist
 cp "$app" stability-dist/joyride-stability.apk
