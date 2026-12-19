@@ -1,0 +1,69 @@
+name: Joyride stability candidate
+
+on:
+  push:
+    branches: [fix/connection-stability]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: joyride-stability-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    if: github.ref == 'refs/heads/fix/connection-stability'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Install Android SDK
+        shell: bash
+        run: |
+          # sdkmanager can list the finalized major SDK as 37.0.
+          (set +o pipefail; yes | sdkmanager --licenses)
+          if [[ ! -f "$ANDROID_HOME/platforms/android-37/android.jar" && ! -f "$ANDROID_HOME/platforms/android-37.0/android.jar" ]]; then
+            sdkmanager "platforms;android-37.0" || sdkmanager "platforms;android-37"
+          fi
+          sdkmanager "build-tools;37.0.0"
+          if [[ ! -e "$ANDROID_HOME/platforms/android-37" && -f "$ANDROID_HOME/platforms/android-37.0/android.jar" ]]; then
+            ln -s android-37.0 "$ANDROID_HOME/platforms/android-37"
+          fi
+      - name: Runtime regression tests
+        run: node --test tests/*.test.mjs
+      - name: Android unit tests, lint and APKs
+        run: ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Verify APKs and create candidate bundle
+        shell: bash
+        run: |
+          bash scripts/verify-stability-apks.sh
+          cp docs/stability-testing.md stability-dist/
+          printf '%s\n' "$GITHUB_SHA" > stability-dist/commit.txt
+      - name: Upload stability candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: joyride-stability-${{ github.sha }}
+          path: stability-dist/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload JVM and lint reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: android-reports-${{ github.sha }}
+          path: |
+            app/build/reports/tests/
+            app/build/test-results/
+            app/build/reports/lint-results-debug.*
+          if-no-files-found: warn
+          retention-days: 14

@@ -32,7 +32,7 @@ During a session, Joyride shares your screen and microphone audio with OpenAI. R
 Use JDK 21, Android SDK 37, Build Tools 37.0.0 or 36.0.0, and Node 24+. Set `JAVA_HOME` and `ANDROID_HOME`.
 
 For a debug build, run `./gradlew assembleDebug` and install `app/build/outputs/apk/debug/app-debug.apk`.
-Look for **Joyride Dev** and **Joyride Controls (Dev)** when testing alongside the release app.
+Look for **Joyride Stability** and **Joyride Controls (Stability)** when testing alongside the release app.
 
 ```sh
 ./gradlew testDebugUnitTest lintRelease
@@ -41,6 +41,13 @@ node --test tests/*.test.mjs
 ```
 
 The [device benchmark](docs/benchmark.md) runs locally without a ChatGPT account.
+
+## Stability candidate
+
+The `fix/connection-stability` branch builds the isolated debug APK and
+instrumentation APK with GitHub Actions. Download the candidate artifact from a
+successful run. See [stability testing](docs/stability-testing.md) for installation,
+offline loopback tests and the on-device stress matrix.
 
 ## Release
 
