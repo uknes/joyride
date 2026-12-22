@@ -70,7 +70,7 @@ internal class SkydiveOverlays(private val ax: SkydiveWindows, announcementMs: L
             ax.getSystemService(android.app.KeyguardManager::class.java)!!.isKeyguardLocked ||
             !ax.getSystemService(android.os.PowerManager::class.java)!!.isInteractive) return false
         close()
-        val icon = ax.getDrawable(R.drawable.cursor)!!.apply { setBounds(0, 0, dp(18), dp(18)) }
+        val icon = ax.getDrawable(R.drawable.capri_mark)!!.apply { setBounds(0, 0, dp(18), dp(18)) }
         val notice = TextView(ax).apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             background = GradientDrawable().apply {
@@ -92,7 +92,7 @@ internal class SkydiveOverlays(private val ax: SkydiveWindows, announcementMs: L
         wm.addView(notice, layout(WRAP_CONTENT, WRAP_CONTENT, FLAG_NOT_TOUCHABLE).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             y = topInset + dp(6)
-            title = "Joyride session end"
+            title = "Capri session end"
         })
         ax.keepEndPill(notice, 5_000L)
         return true

@@ -2,27 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 package inc.`fun`.joyride.art
 
-import android.animation.ValueAnimator
-import android.app.ActivityManager
 import android.content.Context
-import android.graphics.Color
-import android.graphics.Canvas
 import android.graphics.Outline
-import android.graphics.Paint
-import android.graphics.RadialGradient
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.text.LineBreaker
 import android.media.AudioManager
-import android.text.SpannableStringBuilder
-import android.text.Spanned
-import android.text.TextPaint
 import android.text.TextUtils
 import android.text.method.LinkMovementMethod
-import android.text.style.CharacterStyle
 import android.view.Gravity
-import android.view.accessibility.AccessibilityNodeInfo
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -31,12 +19,13 @@ import android.view.animation.OvershootInterpolator
 import android.widget.*
 import androidx.core.net.toUri
 import inc.`fun`.joyride.AccessGuide
+import inc.`fun`.joyride.CapriAvatar
 import inc.`fun`.joyride.R
 import kotlin.math.roundToInt
 
 internal fun Context.dp(value: Int) = (resources.displayMetrics.density * value).roundToInt()
-private val ink = 0xffe6e6e6.toInt()
-private val muted = 0xffa1a1a6.toInt()
+private val ink = 0xfff6eaf1.toInt()
+private val muted = 0xffc0a9bf.toInt()
 
 // MainActivity already accounts for the system bars and display cutout.
 private fun View.setPagePadding(top: Int = 0) {
@@ -83,174 +72,40 @@ private fun Context.pill(words: String, primary: Boolean = true, tap: () -> Unit
         setPadding(dp(16), dp(12), dp(16), dp(12))
         filterTouchesWhenObscured = true
         stateListAnimator = null
-        setTextColor(if (primary) Color.BLACK else ink)
+        setTextColor(if (primary) 0xff220b19.toInt() else ink)
         background = GradientDrawable().apply {
-            cornerRadius = dp(100).toFloat()
-            setColor(if (primary) Color.WHITE else 0xff262626.toInt())
+            cornerRadius = dp(16).toFloat()
+            setColor(if (primary) 0xffff7890.toInt() else 0xff251b2b.toInt())
         }
         setOnClickListener { tap() }
     }
 
-private fun Context.supportsArt() =
-    getSystemService(ActivityManager::class.java)!!.deviceConfigurationInfo.reqGlEsVersion >= 0x30000
-
-private fun Context.still() = ImageView(this).apply {
-    setImageResource(R.drawable.cursor)
-    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+private fun Context.avatar() = ImageView(this).apply {
+    CapriAvatar.display(this)
+    scaleType = ImageView.ScaleType.FIT_CENTER
+    contentDescription = "Capri avatar"
 }
 
-/** Keep the pouch, floor and landing point fixed while Joy's introduction fades in. */
-internal class WelcomeView(context: Context, opened: Boolean, private val next: () -> Unit) :
-    LinearLayout(context), SkyView.Listener {
-    private fun introLine(text: CharSequence) = context.title(text).apply {
-        visibility = INVISIBLE
-        accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
-    }
-
-    // The nOS “Take me home.” highlight breathes from the tear dot's blue toward white.
-    private val glow = object : CharacterStyle() {
-        var light = 1f
-
-        override fun updateDrawState(paint: TextPaint) {
-            val blue = SetupTokens.COLOR_TEAR_DOT
-            fun tint(channel: Int) = (channel + (255 - channel) * .38f * light).toInt()
-            paint.color = Color.rgb(tint(Color.red(blue)), tint(Color.green(blue)), tint(Color.blue(blue)))
-            val shadow = Color.argb((145 * light).toInt(), Color.red(blue), Color.green(blue), Color.blue(blue))
-            paint.setShadowLayer(.16f * paint.textSize, 0f, 0f, shadow)
-        }
-    }
-    private val greeting = introLine(context.getString(R.string.greeting))
-    private val description = introLine(SpannableStringBuilder()
-        .append("You can ask me to do anything on your phone and I can do it ")
-        .append("really, really fast.", glow, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE))
-    private val pulse = ValueAnimator.ofFloat(1f, 0f).apply {
-        duration = 1600L
-        repeatMode = ValueAnimator.REVERSE
-        repeatCount = ValueAnimator.INFINITE
-        addUpdateListener {
-            glow.light = it.animatedValue as Float
-            description.invalidate()
-        }
-    }
-    private val copy = LinearLayout(context).apply {
-        orientation = VERTICAL
-        setPadding(context.dp(20), 0, context.dp(20), 0)
-        addView(greeting, MATCH_PARENT, WRAP_CONTENT)
-        addView(description, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(24) })
-    }
-    private val words = ScrollView(context).apply {
-        visibility = INVISIBLE
-        addView(copy)
-    }
-    private val hint = context.label("Drag the blue dot to open the package").apply {
-        minimumHeight = context.dp(48)
-        gravity = Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM
-    }
-    private val action = context.pill("Next", tap = next).apply { visibility = INVISIBLE }
-    private val still = context.still()
-    private var art: SkyView? = null
-    private var ready = false
+internal class WelcomeView(context: Context, opened: Boolean, importAvatar: () -> Unit = {}, next: () -> Unit) :
+    LinearLayout(context) {
     var unwrapped = opened
         private set
 
-    private val stage = object : FrameLayout(context) {
-        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-            super.onLayout(changed, l, t, r, b)
-            val gap = minOf(height / 10, context.dp(37))
-            val y = maxOf(height / 4 + gap, minOf((this@WelcomeView.height - greeting.lineHeight) / 2,
-                height - copy.height - gap))
-            words.layout(0, y, width, minOf(height - context.dp(10), y + copy.height))
-            val size = minOf(context.dp(179), width / 2, y - gap)
-            val bottom = y - gap
-            art?.position(bottom - size * .5f, size.toFloat())
-            val x = (width - size) / 2
-            still.layout(x, bottom - size, x + size, bottom)
-        }
-    }
-
     init {
         orientation = VERTICAL
-        addView(stage, LayoutParams(MATCH_PARENT, context.dp(180), 1f))
-        val foot = FrameLayout(context)
-        foot.setPagePadding()
-        foot.addView(hint, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
-        foot.addView(action, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
-        addView(foot, MATCH_PARENT, WRAP_CONTENT)
-        stage.addView(words, MATCH_PARENT, MATCH_PARENT)
-        if (context.supportsArt()) {
-            val surface = SkyView(context, SkyView.Scene.WELCOME, this)
-            art = surface
-            stage.addView(surface, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            hint.setOnClickListener { surface.performClick() }
-            if (opened) surface.rest()
-        } else failed()
-        for (target in listOf(stage, copy)) {
-            target.setOnClickListener { if (ready) next() else art?.advanceIntro() }
-            target.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-    }
-
-    override fun failed() {
-        art?.let(stage::removeView)
-        art = null
-        stage.addView(still, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        unwrapped = true
-        reveal(UnwrapMotion.READ)
-    }
-
-    override fun onVisibilityAggregated(isVisible: Boolean) {
-        super.onVisibilityAggregated(isVisible)
-        if (isVisible) startGlow() else pulse.cancel()
-    }
-
-    private fun startGlow() {
-        if (description.isShown && !pulse.isStarted && ValueAnimator.areAnimatorsEnabled()) pulse.start()
-    }
-
-    override fun progress(motion: UnwrapMotion) {
-        if (!unwrapped) {
-            unwrapped = true
-            hint.animate().alpha(0f).setDuration(210).start()
-        }
-        if (motion.introTime() >= 0) reveal(motion.introTime())
-    }
-
-    private fun reveal(ms: Float) {
-        fun fade(v: View, cue: Float) {
-            v.alpha = UnwrapMotion.ease(cue, cue + SetupTokens.REVEAL_MS, ms)
-            if (v.alpha > 0) v.visibility = VISIBLE
-        }
-        hint.visibility = INVISIBLE
-        words.visibility = VISIBLE
-        fade(greeting, UnwrapMotion.HI)
-        fade(description, UnwrapMotion.DESCRIPTION)
-        startGlow()
-        fade(action, UnwrapMotion.BUTTON)
-        ready = ms >= UnwrapMotion.BUTTON
-    }
-
-    override fun onDetachedFromWindow() {
-        pulse.cancel()
-        super.onDetachedFromWindow()
+        gravity = Gravity.CENTER_HORIZONTAL
+        setPagePadding(context.dp(32))
+        addView(context.label("CAPRI", 36, ink, 700).apply { letterSpacing = .15f }, MATCH_PARENT, WRAP_CONTENT)
+        addView(context.avatar(), LayoutParams(MATCH_PARENT, context.dp(220), 1f))
+        addView(context.title(context.getText(R.string.greeting)), MATCH_PARENT, WRAP_CONTENT)
+        addView(context.label("Your unofficial cyberpunk phone companion."), LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(12); bottomMargin = context.dp(24) })
+        addView(context.pill("Import avatar", false, importAvatar), MATCH_PARENT, WRAP_CONTENT)
+        addView(context.pill("Next") { unwrapped = true; next() }, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(12) })
     }
 }
 
-private fun Context.illustration(scene: SkyView.Scene) = FrameLayout(this).apply {
-    fun fallback() {
-        removeAllViews()
-        if (scene == SkyView.Scene.HOME) setBackgroundResource(R.drawable.widget_button)
-        val size = dp(if (scene == SkyView.Scene.HOME) 104 else 150)
-        val gravity = if (scene == SkyView.Scene.HOME) Gravity.TOP or Gravity.CENTER_HORIZONTAL else Gravity.CENTER
-        addView(still(), FrameLayout.LayoutParams(size, size, gravity).apply {
-            if (scene == SkyView.Scene.HOME) topMargin = dp(32)
-        })
-    }
-    if (supportsArt()) {
-        addView(SkyView(context, scene, object : SkyView.Listener {
-            override fun progress(motion: UnwrapMotion) {}
-            override fun failed() = fallback()
-        }), MATCH_PARENT, MATCH_PARENT)
-    } else fallback()
+private fun Context.illustration() = FrameLayout(this).apply {
+    addView(avatar(), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER))
 }
 
 /** The two account and access steps share nOS's title, interactive stage and footer. */
@@ -273,7 +128,6 @@ internal class SetupView(
             setOnClickListener { back() }
         }, LayoutParams(context.dp(48), context.dp(48)).apply { marginStart = -context.dp(18) })
         addView(heading, MATCH_PARENT, WRAP_CONTENT)
-        val kind = if (access) SkyView.Scene.ACCESS else SkyView.Scene.SIGN_IN
         center = object : FrameLayout(context) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec)
@@ -283,7 +137,7 @@ internal class SetupView(
                 getChildAt(0).measure(exact, exact)
             }
         }
-        center.addView(context.illustration(kind), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER))
+        center.addView(context.illustration(), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER))
         addView(center, LayoutParams(MATCH_PARENT, context.dp(180), 1f))
         addView(detail, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = context.dp(20) })
         addView(action, MATCH_PARENT, WRAP_CONTENT)
@@ -305,7 +159,7 @@ internal class SetupView(
         if (retrying) {
             if (artwork is VideoView || artwork is GalaxyGuideView) {
                 center.removeAllViews()
-                center.addView(context.illustration(SkyView.Scene.ACCESS),
+                center.addView(context.illustration(),
                     FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER))
             }
             val retry = if (galaxy) context.getString(R.string.galaxy_retry, controls)
@@ -375,7 +229,7 @@ private class SkydiveAccessView(context: Context, switch: () -> Unit) :
     private val title = context.title("")
     private val detail = context.label("").apply {
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
-        setLinkTextColor(0xff67b3ff.toInt())
+        setLinkTextColor(0xffff7890.toInt())
         movementMethod = LinkMovementMethod.getInstance()
     }
     private val action = context.pill(context.getString(R.string.switch_account), tap = switch)
@@ -385,7 +239,7 @@ private class SkydiveAccessView(context: Context, switch: () -> Unit) :
         gravity = Gravity.CENTER_HORIZONTAL
         setPadding(context.dp(30), 0, context.dp(30), 0)
         val side = context.dp(204)
-        addView(AccessArt(context), side, side)
+        addView(context.avatar(), side, side)
         addView(title, MATCH_PARENT, WRAP_CONTENT)
         addView(detail, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(10) })
         addView(action, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
@@ -413,40 +267,12 @@ private class SkydiveAccessView(context: Context, switch: () -> Unit) :
     }
 }
 
-private class AccessArt(context: Context) : View(context) {
-    private val joy = requireNotNull(context.getDrawable(R.drawable.cursor)).apply { setBounds(53, 61, 175, 183) }
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val glow = RadialGradient(120f, 120f, 120f, 0x663678ff, Color.TRANSPARENT, Shader.TileMode.CLAMP)
-
-    override fun onDraw(canvas: Canvas) = with(canvas) {
-        save()
-        scale(this@AccessArt.width / 240f, this@AccessArt.height / 240f)
-        paint.style = Paint.Style.FILL
-        paint.shader = glow
-        drawCircle(120f, 120f, 120f, paint)
-        paint.shader = null
-        save()
-        rotate(-9f, 114f, 122f)
-        joy.draw(this)
-        restore()
-        paint.color = 0xff408bff.toInt()
-        drawCircle(159f, 153f, 25f, paint)
-        paint.color = Color.WHITE
-        drawRoundRect(149f, 150f, 169f, 165f, 4f, 4f, paint)
-        paint.strokeWidth = 3.6f
-        paint.style = Paint.Style.STROKE
-        drawRoundRect(153f, 141f, 165f, 158f, 6f, 6f, paint)
-        restore()
-    }
-}
-
-internal class HomeView(context: Context, start: () -> Unit, options: (View) -> Unit, discord: () -> Unit) :
-    FrameLayout(context) {
-    private val art = context.illustration(SkyView.Scene.HOME)
-    private val control = FrameLayout(context)
+internal class HomeView(context: Context, start: () -> Unit, options: (View) -> Unit, openChat: () -> Unit) :
+    LinearLayout(context) {
+    private val content = LinearLayout(context).apply { orientation = VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
     private var access: SkydiveAccessView? = null
-    private val footer = LinearLayout(context)
     private val status = context.label("").apply { accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE }
+    private val mode = context.label("SkyDive · legacy controller", 13, 0xffff7890.toInt(), 600)
     private val menu = ImageButton(context).apply {
         setImageResource(R.drawable.more)
         setBackgroundResource(R.drawable.more_background)
@@ -454,115 +280,57 @@ internal class HomeView(context: Context, start: () -> Unit, options: (View) -> 
         filterTouchesWhenObscured = true
         setOnClickListener { options(it) }
     }
-    private val button = object : Button(context) {
-        override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
-            super.onInitializeAccessibilityNodeInfo(info)
-            if (isLongClickable) info.addAction(AccessibilityNodeInfo.AccessibilityAction(
-                AccessibilityNodeInfo.ACTION_LONG_CLICK, context.getString(R.string.more_options)))
-        }
-
-        override fun setPressed(pressed: Boolean) {
-            super.setPressed(pressed)
-            val scale = if (pressed) .94f else 1f
-            (parent as? View)?.animate()?.scaleX(scale)?.scaleY(scale)
-                ?.setInterpolator(if (pressed) null else OvershootInterpolator())
-                ?.setDuration(if (pressed) 80 else 240)?.start()
-        }
-    }.apply {
-        background = null
-        isAllCaps = false
-        letterSpacing = -.02f
-        includeFontPadding = false
-        stateListAnimator = null
-        setTextColor(Color.WHITE)
-        textSize = 23f
-        typeface = Typeface.create(Typeface.DEFAULT, 600, false)
-        gravity = Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM
-        setPadding(0, 0, 0, context.dp(32))
-        filterTouchesWhenObscured = true
-        setOnClickListener { start() }
+    private val button = context.pill("Start", tap = start).apply {
         setOnLongClickListener { options(menu); true }
     }
+    private val chat = context.pill("Open ChatGPT", false, openChat)
 
     init {
-        val size = context.dp(204)
-        addView(menu, LayoutParams(context.dp(48), context.dp(48), Gravity.TOP or Gravity.END).apply {
-            topMargin = context.dp(8)
-            marginEnd = context.dp(14)
-        })
-        control.addView(art, MATCH_PARENT, MATCH_PARENT)
-        control.addView(button, MATCH_PARENT, MATCH_PARENT)
-        addView(control, LayoutParams(size, size, Gravity.CENTER))
-        status.setPadding(context.dp(20), 0, context.dp(20), 0)
-        addView(status, MATCH_PARENT, WRAP_CONTENT)
-        footer.apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPagePadding()
-            addView(context.label("Join our Discord", color = ink, weight = 600).apply {
-                setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.external, 0)
-                compoundDrawablePadding = context.dp(4)
-                minimumHeight = context.dp(48)
-                setOnClickListener { discord() }
-            }, WRAP_CONTENT, WRAP_CONTENT)
-            addView(context.label(context.getText(R.string.home_credit), size = 14).apply {
-                // Match the bottom baseline of the standard setup captions.
-                setLastBaselineToBottomHeight(status.paint.fontMetricsInt.descent)
-                setLinkTextColor(ink)
-                movementMethod = LinkMovementMethod.getInstance()
-            })
+        orientation = VERTICAL
+        setPagePadding(context.dp(12))
+        val header = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(context.label("CAPRI", 27, ink, 700).apply { gravity = Gravity.START; letterSpacing = .12f }, LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(menu, context.dp(48), context.dp(48))
         }
-        addView(footer, LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
-    }
-
-    // Keep the button centered unless the footer or a multi-line error would overlap it.
-    override fun onMeasure(widthSpec: Int, heightSpec: Int) {
-        super.onMeasure(widthSpec, heightSpec)
-        val required = (access?.measuredHeight ?: control.measuredHeight) +
-            (if (access == null) status.measuredHeight else 0) + footer.measuredHeight + context.dp(96)
-        if (measuredHeight < required) super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(required, MeasureSpec.EXACTLY))
-    }
-
-    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        super.onLayout(changed, l, t, r, b)
-        access?.let {
-            // Center the visible artwork and controls between the menu and footer.
-            // The top 52dp of Joy's illustration is just the glow.
-            val top = (menu.bottom + footer.top - it.height - context.dp(52)) / 2
-            it.offsetTopAndBottom(top - it.top)
-            return
-        }
-        val room = footer.top - status.measuredHeight - context.dp(32)
-        control.offsetTopAndBottom(minOf(0, room - control.bottom))
-        status.offsetTopAndBottom(control.bottom + context.dp(16) - status.top)
+        addView(header, MATCH_PARENT, WRAP_CONTENT)
+        addView(content, LayoutParams(MATCH_PARENT, WRAP_CONTENT, 1f))
+        content.addView(context.avatar(), LayoutParams(MATCH_PARENT, context.dp(180), 1f))
+        content.addView(mode, MATCH_PARENT, WRAP_CONTENT)
+        content.addView(context.label("Voice and screen control", 22, ink, 650), LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(8) })
+        content.addView(status, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(12); bottomMargin = context.dp(12) })
+        content.addView(button, MATCH_PARENT, WRAP_CONTENT)
+        addView(chat, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(12) })
+        addView(context.label("Normal chat opens separately. It cannot control your phone yet.", 13), LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(8) })
+        addView(context.label(context.getText(R.string.home_credit), 12).apply {
+            setLinkTextColor(ink)
+            movementMethod = LinkMovementMethod.getInstance()
+        }, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(18) })
     }
 
     fun showAccount(signing: Boolean, finishing: Boolean, canResume: Boolean, error: String?, switch: () -> Unit) {
-        control.visibility = GONE
-        status.visibility = GONE
+        content.visibility = GONE
         menu.visibility = if (signing) INVISIBLE else VISIBLE
         val panel = access ?: SkydiveAccessView(context, switch).also {
             access = it
-            addView(it, LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
+            addView(it, 1, LayoutParams(MATCH_PARENT, WRAP_CONTENT, 1f))
         }
         panel.show(signing, finishing, canResume, error)
     }
 
     fun show(live: Boolean, pending: Boolean, message: String, addWidget: (() -> Unit)? = null) {
-        access?.let {
-            removeView(it)
-            access = null
-            control.visibility = VISIBLE
-        }
-        (art.getChildAt(0) as? SkyView)?.setLive(live)
+        access?.let { removeView(it); access = null }
+        content.visibility = VISIBLE
+        mode.text = when { live -> "SkyDive · active"; pending -> "SkyDive · connecting"; else -> "SkyDive · legacy controller" }
         button.text = if (live) "Stop" else "Start"
         button.contentDescription = context.getString(if (live) R.string.stop_session else R.string.start_voice)
         button.isEnabled = live || !pending
         button.isLongClickable = !live && !pending
         menu.visibility = if (live || pending) INVISIBLE else VISIBLE
+        chat.isEnabled = !live && !pending
         if (addWidget != null && !live && !pending && message.isEmpty()) {
             status.setText(R.string.add_widget)
-            status.setTextColor(0xff67b3ff.toInt())
+            status.setTextColor(0xffff7890.toInt())
             status.minimumHeight = context.dp(48)
             status.setOnClickListener { addWidget() }
             status.isFocusable = true

@@ -13,21 +13,21 @@
     <application android:label="@string/app_name" android:theme="@style/App"
         android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
         android:allowBackup="false" android:dataExtractionRules="@xml/backup" android:usesCleartextTraffic="false">
-        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask">
+        <activity android:name="inc.fun.joyride.MainActivity" android:exported="true" android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
         <activity-alias android:name="${applicationId}.WidgetStart"
-            android:targetActivity=".MainActivity" android:exported="false"/>
-        <receiver android:name=".StartWidget" android:exported="false" android:label="@string/widget_name">
+            android:targetActivity="inc.fun.joyride.MainActivity" android:exported="false"/>
+        <receiver android:name="inc.fun.joyride.StartWidget" android:exported="false" android:label="@string/widget_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/start_widget"/>
         </receiver>
-        <service android:name=".StartTile" android:exported="true"
+        <service android:name="inc.fun.joyride.StartTile" android:exported="true"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
             android:label="@string/app_name" android:icon="@drawable/notification_cursor">
             <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true"/>
@@ -35,11 +35,11 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE"/>
             </intent-filter>
         </service>
-        <service android:name=".SignInService" android:exported="false"
+        <service android:name="inc.fun.joyride.SignInService" android:exported="false"
             android:foregroundServiceType="shortService"/>
-        <service android:name=".skydive.SkydiveForeground" android:exported="false"
+        <service android:name="inc.fun.joyride.skydive.SkydiveForeground" android:exported="false"
             android:foregroundServiceType="mediaProjection|microphone"/>
-        <service android:name=".skydive.SkydiveWindows" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+        <service android:name="inc.fun.joyride.skydive.SkydiveWindows" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
             android:exported="true" android:label="@string/controls_name">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/accessibility"/>

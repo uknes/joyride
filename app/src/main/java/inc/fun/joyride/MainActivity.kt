@@ -124,7 +124,7 @@ class MainActivity : ComponentActivity() {
         }
         if (intro == null) pages.removeAllViews()
         val screen = when (next) {
-            Page.WELCOME -> WelcomeView(this, unwrapped) {
+            Page.WELCOME -> WelcomeView(this, unwrapped, ::importAvatar) {
                 unwrapped = true
                 setup.edit().putBoolean("welcomed", true).apply()
                 show(Page.SIGN_IN)
@@ -133,13 +133,13 @@ class MainActivity : ComponentActivity() {
             Page.ACCESS -> SetupView(this, true, ::goBack, ::enableAccess, ::skip)
             Page.HOME -> HomeView(this, {
                 if (live) SkydiveForeground.active?.end() else startVoice()
-            }, ::options) { browse(Uri.parse("https://discord.gg/qYBbGmwBhr")) }
+            }, ::options) { browse(Uri.parse("https://chatgpt.com/")) }
         }
         pages.addView(screen, MATCH_PARENT, MATCH_PARENT)
         if (intro != null) {
             // Cover the greeting in place. Joy stays at his final pose until the new page passes.
             intro.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-            screen.setBackgroundColor(Color.BLACK)
+            screen.setBackgroundColor(0xff100d17.toInt())
             screen.translationX = intro.width.toFloat()
             screen.animate().translationX(0f).setDuration(300).setInterpolator(DecelerateInterpolator())
                 .withEndAction { pages.removeView(intro) }.start()
@@ -192,7 +192,7 @@ class MainActivity : ComponentActivity() {
         if (page == Page.ACCESS && (accessStep != AccessStep.INTRO || pendingStart) && controlsEnabled) return finishSetup()
         when (val view = current) {
             is SetupView -> if (page == Page.SIGN_IN) {
-                val title = "I'm powered by ChatGPT"
+                val title = "Connect your ChatGPT account"
                 if (finishingLogin) view.show(title, getString(R.string.sharing_notice), "Finishing sign-in…", busy = true)
                 else if (signing) view.show(title, "Finish sign-in in your browser, then return here.",
                     if (browserUrl == null) "Opening sign-in…" else "Continue sign-in", busy = browserUrl == null)
@@ -200,7 +200,7 @@ class MainActivity : ComponentActivity() {
                     signInError ?: getString(R.string.sharing_notice),
                     if (login.signedIn) "Continue" else "Sign in with ChatGPT")
             } else {
-                val title = "I can use any app you ask me to"
+                val title = "Enable phone controls"
                 val controls = getString(R.string.controls_name)
                 if (controlsEnabled) view.show(title, "You can turn off $controls in Accessibility at any time.", "Continue")
                 else if (accessStep != AccessStep.INTRO)
@@ -336,7 +336,7 @@ class MainActivity : ComponentActivity() {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
             accessStep = AccessStep.RETRY
         } catch (_: ActivityNotFoundException) {
-            Toast.makeText(this, "Touch and hold Joyride, then tap App info.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Touch and hold Capri, then tap App info.", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -400,9 +400,32 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val avatarScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val avatarPicker = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            val activity = this
+            avatarScope.launch {
+                val saved = withContext(Dispatchers.IO) { CapriAvatar.save(activity, uri) }
+                if (saved) show(page, rebuild = true)
+                else Toast.makeText(activity, "Could not import this image.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun importAvatar() = avatarPicker.launch("image/*")
+
     private fun options(anchor: View) {
         if (live || pendingStart || signing || popup != null) return
         val options = PopupMenu(this, anchor, Gravity.END, 0, R.style.InstantPopupMenu)
+        options.menu.add("Import Capri artwork").setOnMenuItemClickListener {
+            importAvatar()
+            true
+        }
+        options.menu.add("Reset avatar").setOnMenuItemClickListener {
+            CapriAvatar.clear(this)
+            show(page, rebuild = true)
+            true
+        }
         options.menu.add(R.string.add_widget).setOnMenuItemClickListener {
             addWidget()
             true
@@ -516,6 +539,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        avatarScope.cancel()
         dialog?.dismiss()
         super.onDestroy()
     }

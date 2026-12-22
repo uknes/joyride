@@ -79,29 +79,17 @@ class SetupTest {
         fail("Never saw $text")
     }
 
-    @Test fun bottomButtonsAndCaptionBaselinesMatchAcrossPages() {
+    @Test fun welcomeShowsAvatarAndFunctionalActions() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            val width = context.dp(412)
-            val height = context.dp(860)
-            fun ViewGroup.footer(label: String): Rect {
-                measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
-                layout(0, 0, width, height)
-                val view = descendants().filterIsInstance<TextView>().single { it.text.toString() == label }
-                val lastBaseline = view.baseline + view.layout.getLineBaseline(view.lineCount - 1) -
-                    view.layout.getLineBaseline(0)
-                return Rect(0, lastBaseline, view.width, view.height).also { offsetDescendantRectToMyCoords(view, it) }
-            }
-            val welcome = WelcomeView(context, false) {}
-            val signIn = SetupView(context, false, {}, {}, {}).apply { show("ChatGPT", "", "Sign in with ChatGPT") }
-            val access = SetupView(context, true, {}, {}, {}).apply { show("Apps", "", "Enable app access", true) }
-            val home = HomeView(context, {}, {}, {})
-            val next = welcome.footer("Next")
-            assertEquals(height - context.dp(24), next.bottom)
-            assertEquals(next, signIn.footer("Sign in with ChatGPT"))
-            assertEquals(next, access.footer("Skip for now"))
-            assertEquals(welcome.footer("Drag the blue dot to open the package").top,
-                home.footer(context.getString(R.string.home_credit)).top)
+            var imports = 0
+            var next = 0
+            val welcome = WelcomeView(context, false, { imports++ }) { next++ }
+            fun press(label: String) = welcome.descendants().filterIsInstance<Button>().single { it.text == label }.performClick()
+            assertTrue(press("Import avatar"))
+            assertTrue(press("Next"))
+            assertEquals(1, imports)
+            assertEquals(1, next)
+            assertTrue(welcome.unwrapped)
         }
     }
 
@@ -118,7 +106,7 @@ class SetupTest {
                     assertTrue(button.performClick())
                 }
                 fun help(retry: Boolean) = view.showAccessHelp(retry, { taps.add("info") }, { taps.add("guide") }, profile)
-                view.show("I can use any app you ask me to", "", "Enable app access", canSkip = true)
+                view.show("Enable phone controls", "", "Enable app access", canSkip = true)
                 assertTrue(view.descendants().none { it is GalaxyGuideView || it is VideoView })
                 press("Skip for now")
                 press("Enable app access")
@@ -160,7 +148,7 @@ class SetupTest {
                 override fun startActivity(intent: Intent) { opened = intent }
             }
             val credit = HomeView(host, {}, {}, {}).descendants().filterIsInstance<TextView>()
-                .single { it.text.toString() == "An experiment by fun.inc\nNot affiliated with OpenAI" }
+                .single { it.text.toString() == "By Wyndrix · based on fun.inc\nUnofficial fan project · Not affiliated with OpenAI" }
             val text = credit.text as Spanned
             val link = credit.urls.single()
             assertEquals("fun.inc", text.toString().substring(text.getSpanStart(link), text.getSpanEnd(link)))
@@ -171,31 +159,16 @@ class SetupTest {
         }
     }
 
-    @Test fun openingThePackageSurvivesRecreationAndRequiresSignIn() = withSetup(false, false) {
+    @Test fun welcomeSurvivesRecreationAndRequiresSignIn() = withSetup(false, false) {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity { a ->
-                val pouch = a.controls().single { it.contentDescription == "Open the foil pouch to meet Joy" }
-                assertTrue(pouch.performClick())
-            }
+            scenario.awaitText("Hi, I'm Capri.")
             scenario.recreate()
-            scenario.awaitText("Hi, I'm Joy.")
-            val sentence = "You can ask me to do anything on your phone and I can do it really, really fast."
-            scenario.awaitText(sentence)
-            scenario.onActivity { a ->
-                val text = a.controls().filterIsInstance<TextView>().single { it.text.toString() == sentence }.text as Spanned
-                val glow = text.getSpans(0, text.length, CharacterStyle::class.java).single()
-                assertEquals(sentence.indexOf("really"), text.getSpanStart(glow))
-                assertEquals(sentence.length, text.getSpanEnd(glow))
-                a.button("Next").performClick()
-                // The sign-in page enters immediately instead of waiting for another GL animation.
-                assertTrue(a.button("Sign in with ChatGPT").isShown)
-            }
-            scenario.awaitText("I'm powered by ChatGPT")
-            scenario.awaitText("While in use, Joyride shares microphone and screen input with ChatGPT.")
+            scenario.awaitText("Hi, I'm Capri.")
+            scenario.onActivity { it.button("Next").performClick() }
+            scenario.awaitText("Connect your ChatGPT account")
+            scenario.awaitText(context.getString(R.string.sharing_notice))
             scenario.awaitText("Sign in with ChatGPT")
             scenario.onActivity { a ->
-                val signIn = a.controls().filterIsInstance<SetupView>().single()
-                assertEquals(1, signIn.descendants().filterIsInstance<Button>().count { it.isShown })
                 a.controls().single { it.contentDescription == "Back" }.performClick()
                 assertTrue(a.button("Next").isShown)
             }
@@ -217,10 +190,9 @@ class SetupTest {
                 assertTrue(eligibility.movementMethod is LinkMovementMethod)
                 assertEquals("https://openai.com/index/meet-skydive/", eligibility.urls.single().url)
                 assertTrue(context.getString(R.string.switch_account) in texts)
-                assertTrue("Join our Discord" in texts)
+                assertTrue("Open ChatGPT" in texts)
                 assertFalse("Back to home" in texts)
-                assertTrue(home.descendants().none { it is Button && it.text == "Start" && it.parent is View &&
-                    (it.parent as View).visibility == View.VISIBLE })
+                assertTrue(home.descendants().none { it is Button && it.text == "Start" && it.isShown })
             }
             checkHome()
             scenario.recreate()
@@ -232,7 +204,7 @@ class SetupTest {
     @Test fun skipPersistsAndStartCanRecoverAccess() = withSetup(true, true) {
         assumeFalse(SkydiveWindows.instance != null)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.awaitText("I can use any app you ask me to")
+            scenario.awaitText("Enable phone controls")
             scenario.awaitText(context.getString(R.string.enable_controls, context.getString(R.string.controls_name)))
             scenario.onActivity { a ->
                 assertTrue(a.controls().none { it is GalaxyGuideView || it is VideoView })
@@ -247,7 +219,7 @@ class SetupTest {
                 assertEquals(1, a.controls().filterIsInstance<Button>().count())
                 assertTrue(a.controls().none { it is EditText })
                 val start = a.button("Start")
-                assertEquals("Start Joyride with voice", start.contentDescription)
+                assertEquals("Start Capri with SkyDive", start.contentDescription)
                 assertTrue(start.isLongClickable)
                 start.performClick()
                 assertTrue(a.button("Enable app access").isEnabled)
@@ -317,7 +289,7 @@ class SetupTest {
             val widget = idle.apply(context, FrameLayout(context))
             fun checkIdle() {
                 assertEquals(View.VISIBLE, widget.visibility)
-                assertEquals("Start Joyride", widget.contentDescription)
+                assertEquals("Start Capri", widget.contentDescription)
                 assertTrue(widget.hasOnClickListeners())
             }
             checkIdle()
@@ -336,8 +308,8 @@ class SetupTest {
         val provider = AppWidgetManager.getInstance(context).installedProviders
             .single { it.provider.packageName == context.packageName }
         assertEquals(context.getString(R.string.app_name), context.applicationInfo.loadLabel(context.packageManager).toString())
-        assertEquals("Start Joyride", provider.loadLabel(context.packageManager))
-        assertEquals("Start a voice session with Joy.", provider.loadDescription(context).toString())
+        assertEquals("Start Capri", provider.loadLabel(context.packageManager))
+        assertEquals("Start a legacy SkyDive voice session with Capri.", provider.loadDescription(context).toString())
         assertEquals(1, provider.targetCellWidth)
         assertEquals(1, provider.targetCellHeight)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->

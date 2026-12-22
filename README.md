@@ -51,3 +51,10 @@ Run `./scripts/release.sh` to test, sign, and verify. Attach `joyride.apk` and `
 ---
 
 [MIT License](LICENSE). Made by [fun.inc](https://fun.inc/). Not affiliated with OpenAI.
+
+## Capri Android experiment
+
+The `feature/carpi-companion` branch introduces the **Capri** visual identity
+and separate `com.wyndrix.carpi` app package. See
+[Capri companion architecture and private avatar import](docs/carpi-companion.md).
+The original SkyDive controller remains available where eligible.
