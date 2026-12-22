@@ -1,0 +1,30 @@
+name: Capri Android
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/carpi-companion]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-37"
+      - name: Test command protocol
+        run: node --test tests/*.test.mjs
+      - name: Compile and test Android
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+      - name: Upload Capri APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Capri-debug
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
