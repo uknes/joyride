@@ -9,6 +9,12 @@ internal object DirectVoice {
     fun visualRequest(words:String):Boolean = Regex("""\b((read|describe|look at|see|what is on|what's on) (the |my |this )?(screen|écran)|what do you see|what can you see|lis l'écran)\b""",RegexOption.IGNORE_CASE).containsMatchIn(words)
     fun stopRequest(words:String):Boolean = words.trim().lowercase().trimEnd('!','.','?') in setOf("stop","stop capri","pause","pause capri","stop listening","arrête","arrête capri")
     fun endRequest(words:String):Boolean = words.trim().lowercase().trimEnd('!','.','?') in setOf("end session","end capri session","quit capri","goodbye capri","ferme capri")
+    data class Step(val words:String,val command:Phone.Command)
+    fun sequence(words:String):List<Step>? {
+        val clauses=words.trim().split(Regex("""\s+(?:and then|and|then|et puis|ensuite|puis)\s+(?=(?:please\s+)?(?:open|launch|tap|click|press|type|scroll|swipe|go|back|home|google|navigate|set|dial|ouvre|lance|clique)\b)""",RegexOption.IGNORE_CASE))
+        if(clauses.size !in 1..4) return null
+        return clauses.map { Step(it,parse(it)?:return null) }
+    }
     fun parse(words:String):Phone.Command? {
         val text=words.trim().trimEnd('.','!').replace(Regex("^please\\s+",RegexOption.IGNORE_CASE),"")
         if(multiple.containsMatchIn(text)) return null

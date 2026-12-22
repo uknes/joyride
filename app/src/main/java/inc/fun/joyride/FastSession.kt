@@ -85,6 +85,7 @@ class FastSession : Service() {
                     @Deprecated("Deprecated in Java") override fun onError(id:String?) { scope.launch { if(id==utterance.toString()) resumeListening() } }
                 })
             } }
+            Toast.makeText(this,"Spoken navigation shares visible controls. Say “stop listening” to pause.",Toast.LENGTH_LONG).show()
             continuous=true
             scope.launch { delay(300); if(continuous) beginListening() }
         } catch(e:Exception) { Toast.makeText(this,"Capri session could not start",Toast.LENGTH_LONG).show(); end() }
@@ -250,7 +251,8 @@ class FastSession : Service() {
         if(!unlocked() || stopped || !DirectSafety.mayExecute(cmd,words)) return false
         return runCatching {
             if(cmd.action in setOf("tap","back","scroll","type")) {
-                if(!local && expected==null) false else FastNavigator.execute(cmd,words,expected)
+                if(cmd.action=="back" && local) SkydiveWindows.instance?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)==true
+                else if(!local && expected==null) false else FastNavigator.execute(cmd,words,expected)
             } else Phone.execute(this,cmd)
         }.getOrDefault(false)
     }
@@ -261,11 +263,21 @@ class FastSession : Service() {
         turn=scope.launch {
             try {
                 val message=JSONObject().put("role","user").put("content",words)
-                val local=if(screen) null else DirectVoice.parse(words)
+                val local=if(screen) null else DirectVoice.sequence(words)
                 var answer:String
                 if(local!=null) {
-                    val ok=execute(local,words,null,true)
-                    answer=if(ok) "Done." else ("I couldn't safely "+local.action+" "+local.value+".").trim()
+                    answer="Done."
+                    for((index,step) in local.withIndex()) {
+                        ensureActive()
+                        // Give Android time to publish the next window after changing apps.
+                        // A unique exact target is validated again immediately before dispatch.
+                        if(index>0) delay(650)
+                        setState(step.command.label.take(45),AnimatedCapri.Phase.THINKING)
+                        if(!execute(step.command,step.words,null,true)) {
+                            answer=("I couldn't safely "+step.command.action+" "+step.command.value+".").trim()
+                            break
+                        }
+                    }
                 } else {
                     val control=DirectVoice.controlRequest(words)
                     var observed=if(control) FastNavigator.observe() else null

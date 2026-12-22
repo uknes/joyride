@@ -11,6 +11,9 @@ class DirectVoiceTest {
         assertEquals(Phone.Command("timer","300"),DirectVoice.parse("set a timer for 5 minutes"))
         assertEquals(Phone.Command("type","hello"),DirectVoice.parse("type hello"))
         assertNull(DirectVoice.parse("open YouTube and search for cats"))
+        assertEquals(listOf(Phone.Command("open","YouTube"),Phone.Command("tap","Subscriptions")),
+            DirectVoice.sequence("open YouTube and tap Subscriptions")?.map{it.command})
+        assertNull(DirectVoice.sequence("open YouTube and search for cats"))
         assertNull(DirectVoice.parse("what is YouTube"))
         assertNull(DirectVoice.parse("set a timer for 99 hours"))
         assertFalse(DirectVoice.visualRequest("go to home screen"))
