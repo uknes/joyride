@@ -4,9 +4,10 @@ package inc.`fun`.joyride.plan
 internal object DirectVoice {
     private val multiple = Regex("""\b(and|then|after that|et puis|ensuite|puis)\b""",RegexOption.IGNORE_CASE)
     fun controlRequest(words:String):Boolean = Regex(
-        """^(?:(?:please|can you|could you|would you)\s+)*(open|launch|start|go|back|home|scroll|swipe|tap|click|press|type|show|search|find|navigate|google|maps|set a timer|set timer|dial|call|send a text|text|read the screen|look at|ouvre|ouvrir|lance|retour|défile|clique|cherche|va)\b""",
+        """^(?:(?:please|can you|could you|would you)\s+)*(open|launch|start|go|back|home|scroll|swipe|tap|click|press|select|choose|type|show|search|find|navigate|google|maps|set a timer|set timer|dial|call|send a text|text|read the screen|look at|ouvre|ouvrir|lance|retour|défile|clique|cherche|va)\b""",
         RegexOption.IGNORE_CASE).containsMatchIn(words.trim())
     fun visualRequest(words:String):Boolean = Regex("""\b((read|describe|look at|see|what is on|what's on) (the |my |this )?(screen|écran)|what do you see|what can you see|lis l'écran)\b""",RegexOption.IGNORE_CASE).containsMatchIn(words)
+    fun query(words:String):String?=Regex("""\b(?:search(?:\s+for)?|look\s+for|find)\s+(.{1,180})$""",RegexOption.IGNORE_CASE).find(words.trim())?.groupValues?.get(1)?.trim()?.trimEnd('.','!','?')
     fun stopRequest(words:String):Boolean = words.trim().lowercase().trimEnd('!','.','?') in setOf("stop","stop capri","pause","pause capri","stop listening","arrête","arrête capri")
     fun endRequest(words:String):Boolean = words.trim().lowercase().trimEnd('!','.','?') in setOf("end session","end capri session","quit capri","goodbye capri","ferme capri")
     data class Step(val words:String,val command:Phone.Command)
@@ -38,7 +39,10 @@ internal object DirectVoice {
                     Regex("^(?:dial) ([+0-9 -]{3,24})$",RegexOption.IGNORE_CASE) to "dial"
                 )
                 val pair=rules.firstNotNullOfOrNull { (regex,action) -> regex.matchEntire(text)?.let { action to it.groupValues[1].trim() } }
-                if(pair!=null) return Phone.validated(pair.first,pair.second)
+                if(pair!=null) {
+                    if(pair.first in setOf("tap","open") && Regex("""^(?:it|this|that|the one|the app|the icon)(?:\s.*)?$""",RegexOption.IGNORE_CASE).matches(pair.second))return null
+                    return Phone.validated(pair.first,pair.second)
+                }
                 val timer=Regex("^set (?:a )?timer (?:for )?(\\d{1,5}) (seconds?|minutes?|hours?)$",RegexOption.IGNORE_CASE).matchEntire(text)
                 if(timer!=null) {
                     val n=timer.groupValues[1].toLong()*when(timer.groupValues[2].lowercase().first()) {'m'->60;'h'->3600;else->1}
@@ -70,7 +74,7 @@ internal object DirectSafety {
             "search"->Regex("""\b(search|google|find|cherche)\b""",RegexOption.IGNORE_CASE).containsMatchIn(words)
             "maps"->Regex("""\b(maps|navigate|directions|itinéraire)\b""",RegexOption.IGNORE_CASE).containsMatchIn(words)
             "tap"->mayTap(cmd.value,words)
-            "type"->DirectVoice.parse(words)?.let{it.action=="type" && it.value==cmd.value}==true
+            "type"->DirectVoice.parse(words)?.let{it.action=="type" && it.value==cmd.value}==true || DirectVoice.query(words)?.equals(cmd.value,true)==true
             else->true
         }
     }
@@ -78,6 +82,12 @@ internal object DirectSafety {
         if(!safeLabel(label)) return false
         if(navigation.matches(label.trim())) return true
         val explicit=DirectVoice.parse(words)
-        return explicit?.action=="tap" && explicit.value.equals(label,true)
+        if(explicit?.action=="tap" && explicit.value.equals(label,true))return true
+        if(!DirectVoice.controlRequest(words))return false
+        val cleaned=words.lowercase()
+        if(Regex("""\b(?:tap|click|press|select|choose|open)\s+(?:it|this|that|the one)\b""").containsMatchIn(cleaned))return true
+        // Grounded ordinary navigation to a label the user actually mentioned.
+        val name=label.trim().lowercase()
+        return name.length>=4 && cleaned.contains(name)
     }
 }

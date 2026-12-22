@@ -87,7 +87,7 @@ class FastActivity : ComponentActivity() {
             setPadding(0,0,0,dp(14))
         }
         root.addView(status,MATCH_PARENT,WRAP_CONTENT)
-        connect = button("Start","Start Capri session",0xffbd2349.toInt()) {
+        connect = button("Start","Start Capri voice and screen session",0xffbd2349.toInt()) {
             if (FastSession.active != null) { FastSession.active?.end(); connect.postDelayed({ render() },300) }
             else if (!login.signedIn) authorize()
             else startLive()
@@ -126,7 +126,7 @@ class FastActivity : ComponentActivity() {
         menu.isEnabled = !pending && !live
         picker.isEnabled = !pending && !live
         avatar.phase = if(pending) AnimatedCapri.Phase.THINKING else AnimatedCapri.Phase.IDLE
-        status.text = if (live) "Session active" else if(pending) "Connecting…" else ""
+        status.text = if (live) "Session active" else if(pending) "Connecting…" else if(signed) "Microphone + screen" else ""
         status.visibility = if(status.text.isEmpty()) View.GONE else View.VISIBLE
     }
 
@@ -134,7 +134,7 @@ class FastActivity : ComponentActivity() {
         if (job?.isActive==true || FastSession.active!=null) return
         if (inc.`fun`.joyride.skydive.SkydiveWindows.instance==null) {
             AlertDialog.Builder(this).setTitle("Enable Capri Controls")
-                .setMessage("Capri needs Accessibility to stay with you over other apps and perform confirmed controls.")
+                .setMessage("Capri needs Accessibility to stay on screen, view the current screen, and perform spoken controls.")
                 .setPositiveButton("Settings") { _,_ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                 .setNegativeButton("Cancel",null).show()
             return

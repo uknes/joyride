@@ -1,6 +1,11 @@
 package inc.`fun`.joyride.plan
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import android.graphics.Rect
 import android.os.Bundle
 import android.text.InputType
@@ -14,7 +19,17 @@ internal object FastNavigator {
         fun context() = org.json.JSONObject().put("app",app).put("visible_navigation_labels",org.json.JSONArray(labels)).put("scrollable",scrollable).toString()
     }
     private data class Tree(val screen:Screen,val nodes:List<AccessibilityNodeInfo>)
-    private fun labels(node:AccessibilityNodeInfo)=listOfNotNull(node.text?.toString(),node.contentDescription?.toString()).map{it.trim()}.filter{DirectSafety.safeLabel(it)}.distinct()
+    private fun labels(node:AccessibilityNodeInfo):List<String> {
+        val result=mutableListOf<String>()
+        fun visit(n:AccessibilityNodeInfo,depth:Int) {
+            if(!n.isVisibleToUser || n.isPassword || n.isEditable)return
+            result.addAll(listOfNotNull(n.text?.toString(),n.contentDescription?.toString()).map{it.trim()}.filter{DirectSafety.safeLabel(it)})
+            if(depth>=2 || result.isNotEmpty())return
+            for(i in 0 until minOf(n.childCount,8))n.getChild(i)?.takeIf{!it.isClickable}?.let{visit(it,depth+1)}
+        }
+        visit(node,0)
+        return result.distinct()
+    }
     private fun scan(service:SkydiveWindows):Tree?=runCatching {
         require(SkydiveForeground.active==null)
         val target=requireNotNull(service.target())
@@ -38,7 +53,28 @@ internal object FastNavigator {
         Tree(Screen(target.id,target.app,buttons,scroll),nodes)
     }.getOrNull()
     fun observe():Screen?=SkydiveWindows.instance?.let(::scan)?.screen
-    fun execute(cmd:Phone.Command,words:String,expected:Screen?):Boolean=runCatching {
+    // Read only geometry for autonomous pet movement. Nothing from this path is uploaded.
+    fun perches():List<Rect> = runCatching {
+        val service=SkydiveWindows.instance?:return emptyList()
+        val target=service.target()?:return emptyList()
+        if(!DirectSafety.safePackage(target.app))return emptyList()
+        val root=service.rootInActiveWindow?:return emptyList()
+        if(root.windowId!=target.id || root.packageName?.toString()!=target.app)return emptyList()
+        val density=service.resources.displayMetrics.density
+        val queue=ArrayDeque<AccessibilityNodeInfo>();queue.add(root)
+        val out=mutableListOf<Rect>();var seen=0
+        while(queue.isNotEmpty() && seen++<320 && out.size<28) {
+            val node=queue.removeFirst()
+            if(node.isPassword)return emptyList()
+            if(node.isVisibleToUser && node.isEnabled && node.isClickable && !node.isEditable) {
+                val r=Rect();node.getBoundsInScreen(r)
+                if(r.width() in (32*density).toInt()..(260*density).toInt() && r.height() in (28*density).toInt()..(180*density).toInt())out.add(r)
+            }
+            for(i in 0 until minOf(node.childCount,320-seen))node.getChild(i)?.let(queue::add)
+        }
+        out.distinct()
+    }.getOrDefault(emptyList())
+    suspend fun execute(cmd:Phone.Command,words:String,expected:Screen?,point:(Rect)->Unit={},inject:(Boolean)->Unit={}):Boolean=runCatching {
         val service=requireNotNull(SkydiveWindows.instance)
         val tree=requireNotNull(scan(service))
         if(expected!=null) require(tree.screen==expected)
@@ -70,9 +106,30 @@ internal object FastNavigator {
         require(match.refresh() && match.isVisibleToUser && match.isEnabled && !match.isPassword)
         require(service.target()?.let{it.id==tree.screen.window && it.app==tree.screen.app}==true)
         if(cmd.action=="tap") require(labels(match).any{it.equals(cmd.value,true)})
-        match.performAction(when(cmd.action) {
+        val bounds=Rect();match.getBoundsInScreen(bounds);point(bounds)
+        val success=match.performAction(when(cmd.action) {
             "tap"->AccessibilityNodeInfo.ACTION_CLICK
             else->if(cmd.value=="up") AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
         })
+        if(success || cmd.action!="tap")return@runCatching success
+        // Same Android gesture dispatch mechanism as Joyride, but only for a fresh, uniquely
+        // resolved node. Screen coordinates never come from the model.
+        val size=service.resources.displayMetrics
+        require(bounds.width()>0 && bounds.height()>0 && bounds.centerX() in 0 until size.widthPixels && bounds.centerY() in 0 until size.heightPixels)
+        require(service.target()?.let{it.id==tree.screen.window && it.app==tree.screen.app}==true)
+        inject(true)
+        try {
+            withTimeoutOrNull(700) {
+                suspendCancellableCoroutine<Boolean> { continuation ->
+                    val path=Path().apply{moveTo(bounds.exactCenterX(),bounds.exactCenterY())}
+                    val stroke=GestureDescription.StrokeDescription(path,0L,45L)
+                    val cb=object:AccessibilityService.GestureResultCallback(){
+                        override fun onCompleted(d:GestureDescription){if(continuation.isActive)continuation.resume(true)}
+                        override fun onCancelled(d:GestureDescription){if(continuation.isActive)continuation.resume(false)}
+                    }
+                    if(!service.dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(),cb,null) && continuation.isActive)continuation.resume(false)
+                }
+            }?:false
+        } finally { inject(false) }
     }.getOrDefault(false)
 }
