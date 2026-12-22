@@ -41,6 +41,7 @@ class FastSession : Service() {
     private var speech:SpeechRecognizer?=null
     private var tts:TextToSpeech?=null
     private var ready=false
+    private var speaking=false
     private var continuous=false
     private var includeScreen=false
     private var listening=false
@@ -77,14 +78,15 @@ class FastSession : Service() {
             history=runCatching { JSONArray(prefs.getString("history","[]")) }.getOrDefault(JSONArray())
             attach(service)
             tts=TextToSpeech(this) { result -> scope.launch {
+                if(stopped) return@launch
                 ready=result==TextToSpeech.SUCCESS
                 if(!ready) setState("Speech output unavailable",AnimatedCapri.Phase.IDLE)
+                else tts?.setOnUtteranceProgressListener(object:UtteranceProgressListener(){
+                    override fun onStart(id:String?) { scope.launch { if(id==utterance.toString()) setState("Speaking",AnimatedCapri.Phase.SPEAKING) } }
+                    override fun onDone(id:String?) { scope.launch { if(id==utterance.toString()) resumeListening() } }
+                    @Deprecated("Deprecated in Java") override fun onError(id:String?) { scope.launch { if(id==utterance.toString()) resumeListening() } }
+                })
             } }
-            tts?.setOnUtteranceProgressListener(object:UtteranceProgressListener(){
-                override fun onStart(id:String?) { scope.launch { if(id==utterance.toString()) setState("Speaking",AnimatedCapri.Phase.SPEAKING) } }
-                override fun onDone(id:String?) { scope.launch { if(id==utterance.toString()) resumeListening() } }
-                @Deprecated("Deprecated in Java") override fun onError(id:String?) { scope.launch { if(id==utterance.toString()) resumeListening() } }
-            })
         } catch(e:Exception) { Toast.makeText(this,"Capri session could not start",Toast.LENGTH_LONG).show(); end() }
         return START_NOT_STICKY
     }
@@ -104,7 +106,7 @@ class FastSession : Service() {
         root.addView(head)
         val row=LinearLayout(service)
         mic=key(service,"Mic","Start or pause hands-free microphone") {
-            if(continuous || listening || turn?.isActive==true || pending!=null) pause()
+            if(continuous || listening || speaking || turn?.isActive==true || pending!=null) pause()
             else { continuous=true; includeScreen=false; beginListening() }
         }
         share=key(service,"Screen + mic","Send one screenshot with your next voice request") {
@@ -152,7 +154,7 @@ class FastSession : Service() {
     private fun setState(label:String,phase:AnimatedCapri.Phase) {
         if(stopped || !::avatar.isInitialized) return
         state.text=label; avatar.phase=phase
-        mic.text=if(continuous || listening || turn?.isActive==true || pending!=null) "Pause" else "Mic"
+        mic.text=if(continuous || listening || speaking || turn?.isActive==true || pending!=null) "Pause" else "Mic"
     }
     private fun unlocked():Boolean = !getSystemService(KeyguardManager::class.java).isKeyguardLocked &&
         getSystemService(PowerManager::class.java).isInteractive && SkydiveWindows.instance!=null
@@ -198,7 +200,7 @@ class FastSession : Service() {
         } catch(e:Exception) { pause();setState("Microphone unavailable",AnimatedCapri.Phase.IDLE) }
     }
     private fun pause() {
-        continuous=false;includeScreen=false;pending=null;listening=false
+        continuous=false;includeScreen=false;pending=null;listening=false;speaking=false
         val old=speech;speech=null;old?.destroy()
         turn?.cancel();turn=null;api.cancel()
         utterance++;tts?.stop()
@@ -206,6 +208,7 @@ class FastSession : Service() {
         setState("Capri",AnimatedCapri.Phase.IDLE)
     }
     private fun resumeListening() {
+        speaking=false
         setState("Capri",AnimatedCapri.Phase.IDLE)
         if(continuous) scope.launch { delay(250); if(continuous) beginListening() }
     }
@@ -261,6 +264,7 @@ class FastSession : Service() {
                     setState("Confirm action",AnimatedCapri.Phase.LISTENING)
                     scope.launch { delay(30000); if(pending===cmd) pause() }
                 } else if(ready && reply.isNotBlank()) {
+                    speaking=true
                     setState("Speaking",AnimatedCapri.Phase.SPEAKING)
                     val id=(++utterance).toString()
                     if(tts?.speak(reply.take(3900),TextToSpeech.QUEUE_FLUSH,null,id)!=TextToSpeech.SUCCESS) resumeListening()
@@ -274,7 +278,7 @@ class FastSession : Service() {
             } finally { if(turn===coroutineContext[Job]) turn=null }
         }
     }
-    fun end() { if(!stopped) { stopped=true; stopSelf() } }
+    fun end() { if(!stopped) { stopped=true; pause(); SkydiveWindows.instance?.cancelFastAction(); stopSelf() } }
     override fun onDestroy() {
         stopped=true;pause();scope.cancel();tts?.shutdown();tts=null
         panel?.let { runCatching { window?.removeViewImmediate(it) } };panel=null

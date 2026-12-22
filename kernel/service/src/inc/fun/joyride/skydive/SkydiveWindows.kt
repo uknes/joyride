@@ -24,6 +24,7 @@ class SkydiveWindows : AccessibilityService() {
         fastPanel = null
         if (view.isAttachedToWindow) getSystemService(WindowManager::class.java)!!.removeViewImmediate(view)
     }
+    internal fun cancelFastAction() = closeFast()
     internal fun offerFast(cmd: inc.`fun`.joyride.plan.Phone.Command) {
         closeFast()
         val panel = android.widget.LinearLayout(this)
