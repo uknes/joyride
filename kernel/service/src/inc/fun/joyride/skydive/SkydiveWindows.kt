@@ -94,6 +94,7 @@ class SkydiveWindows : AccessibilityService() {
         MainActivity.update()
     }
     override fun onUnbind(intent: Intent): Boolean {
+        inc.`fun`.joyride.FastSession.active?.end()
         closeFast()
         dismissEndAlert()
         binding = null
@@ -102,8 +103,9 @@ class SkydiveWindows : AccessibilityService() {
         MainActivity.update()
         return super.onUnbind(intent)
     }
-    override fun onInterrupt() { closeFast(); SkydiveForeground.active?.end() }
+    override fun onInterrupt() { inc.`fun`.joyride.FastSession.active?.end(); closeFast(); SkydiveForeground.active?.end() }
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        inc.`fun`.joyride.FastSession.active?.screenCheck()
         if (fastPanel != null && getSystemService(KeyguardManager::class.java)!!.isKeyguardLocked) closeFast()
         val active = SkydiveForeground.active ?: return
         if (event.eventType == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START) active.interruptInput()

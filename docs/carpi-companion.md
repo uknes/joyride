@@ -1,17 +1,11 @@
 # Capri for Android
 
-The launcher opens Fast. Choose SkyDive from the model menu for the original WebRTC controller. Fast and SkyDive store independent credentials. This build uses com.wyndrix.carpi, separate from the earlier com.wyndrix.carpi.debug app.
+Fast starts a foreground microphone session with a movable Accessibility overlay, rather than a chat transcript. Tap Mic for hands-free turn-taking; Pause stops recognition and speech, and × ends the session. Screen + mic explicitly shares a single screenshot with the next utterance. Protected/unsupported screens fail closed. Screenshot pixels are not retained in local history. Android speech recognition and TTS may use the installed provider's network. Fast stops when the screen locks or Controls disconnect.
 
-## Fast
+Fast uses the documented Sign in with ChatGPT OSS plan route with independent OAuth credentials. The account model list determines available models; Instant/Fast/Mini/Nano name hints prioritize speed but do not guarantee entitlement. The supported API does not provide live audio/video or native computer use with this grant, so local speech and one-shot screen context replace streaming transport. SkyDive remains an independent WebRTC option. Quotas apply.
 
-Continue with ChatGPT opens the system browser. Approve the account registration and return to Capri. The app verifies the OpenID token and checks plan scopes. The picker loads visible models for this account. Default selection prefers labels containing Instant, Fast, Mini or Nano, then the first available entry. These are name hints, not a measured speed guarantee. Plan limits apply.
+Phone actions require confirmation; native intent actions open apps, settings, search, maps, timer, dialer and SMS draft. Back, scrolling and exact-label taps use the existing separately confirmed and target-validated accessibility controls. Fast is not an autonomous multi-step computer-use model.
 
-Fast sends the latest 12 exchanges from local preferences plus the new message to the Responses endpoint. New chat clears history. Sign out attempts to revoke the refresh token and clears local credentials and history. The installation keeps its registration for reauthorization. Speech recognition and speech synthesis use Android providers, which may use a network connection.
+The character renderer uses the authored blink and speech clips from CapriCore's runtime-sprite-set.json, with native state-driven glow effects. Original images must be supplied privately under private-art/res/drawable-nodpi: capri_face, capri_neutral, capri_happy, capri_attentive, capri_thinking, capri_blink_half, capri_blink_closed, capri_mouth_small, capri_mouth_round and capri_mouth_wide, all PNG. Public CI substitutes distinguishable fallback PNGs. Review CapriCore artwork rights before redistribution.
 
-Phone commands require confirmation. App launch, settings, web and map search, dialer, SMS composer, timer and Home use Android intents. Back, scroll and exact-label taps require Capri Controls. After confirming, bring the destination app forward and tap the action strip within 30 seconds. Ambiguous controls are rejected. Fast sends no screen pixels or node text. It does not autonomously operate a series of screens. SkyDive uses separate screen and microphone permissions.
-
-## Building
-
-Supply your own PNGs under private-art/res/drawable-nodpi named capri_face.png, capri_neutral.png, capri_attentive.png, capri_thinking.png and capri_happy.png. The public workflow supplies fallback images. Run ./gradlew :app:testDebugUnitTest :app:assembleDebug. The private portrait pack uses the images capri-neutral.png and capri-idle-{attentive,happy,thinking}.png from [CapriCore](https://github.com/CapriChooms/CapriCore/tree/29bb5a05ddfa6fa5a082f1b092f698e4b73c6950/assets/capri/sprites/v1). The icon crops the neutral portrait. Review the [artwork notice](https://github.com/CapriChooms/CapriCore/blob/main/docs/character-assets.md) before redistribution.
-
-[OpenAI sign-in](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) · [Plan limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
+[CapriCore animation catalog](https://github.com/CapriChooms/CapriCore/blob/main/assets/capri/sprites/v1/runtime-sprite-set.json) · [Asset terms](https://github.com/CapriChooms/CapriCore/blob/main/docs/character-assets.md) · [Plan limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)

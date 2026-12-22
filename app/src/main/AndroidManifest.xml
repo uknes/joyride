@@ -9,6 +9,7 @@
     <queries>
         <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
         <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
+        <intent><action android:name="android.speech.RecognitionService"/></intent>
         <intent><action android:name="android.support.customtabs.action.CustomTabsService"/></intent>
         <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.HOME"/></intent>
         <intent><action android:name="android.intent.action.ALL_APPS"/></intent>
@@ -39,6 +40,7 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE"/>
             </intent-filter>
         </service>
+        <service android:name="inc.fun.joyride.FastSession" android:exported="false" android:foregroundServiceType="microphone"/>
         <service android:name="inc.fun.joyride.SignInService" android:exported="false"
             android:foregroundServiceType="shortService"/>
         <service android:name="inc.fun.joyride.skydive.SkydiveForeground" android:exported="false"

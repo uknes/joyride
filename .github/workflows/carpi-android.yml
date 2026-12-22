@@ -50,7 +50,7 @@ jobs:
           import pathlib, struct, zlib
           def chunk(tag, data):
               return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
-          for i, pose in enumerate(("neutral", "happy", "thinking", "attentive", "face")):
+          for i, pose in enumerate(("neutral", "happy", "thinking", "attentive", "face", "blink_half", "blink_closed", "mouth_small", "mouth_round", "mouth_wide")):
               pixels = b"".join(b"\x00" + bytes((230, 38+i*10, 94, 255))*32 for _ in range(32))
               png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB",32,32,8,6,0,0,0)) + chunk(b"IDAT",zlib.compress(pixels)) + chunk(b"IEND",b"")
               pathlib.Path(f"private-art/res/drawable-nodpi/capri_{pose}.png").write_bytes(png)
