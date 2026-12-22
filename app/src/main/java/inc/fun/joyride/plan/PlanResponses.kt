@@ -10,7 +10,7 @@ import javax.net.ssl.HttpsURLConnection
 /**
  * Transport for official Sign in with ChatGPT OSS plan usage.
  * Intentionally independent of the legacy SkyDive login and signaling.
- * An eventual SIWC credential store must supply a verified, current plan grant.
+ * Uses a dedicated SIWC grant.
  * No action execution or legacy token fallback exists here.
  */
 internal class PlanResponses(private val credential: () -> Grant) {
@@ -24,8 +24,11 @@ internal class PlanResponses(private val credential: () -> Grant) {
     data class Model(val slug: String, val displayName: String)
     internal class HttpError(val status: Int) : IOException("ChatGPT plan request failed (HTTP $status)")
 
+    @Volatile private var active: HttpsURLConnection? = null
+    fun cancel() { active?.disconnect() }
     private fun connect(path: String, method: String): HttpsURLConnection =
         (URL("https://api.openai.com/v1/$path").openConnection() as HttpsURLConnection).apply {
+            active = this
             requestMethod = method
             instanceFollowRedirects = false
             connectTimeout = 15_000
@@ -52,7 +55,7 @@ internal class PlanResponses(private val credential: () -> Grant) {
         try {
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json")
-            val payload = request(model, input).toString().toByteArray(Charsets.UTF_8)
+            val payload = request(model, input).put("instructions", Phone.prompt).toString().toByteArray(Charsets.UTF_8)
             c.setFixedLengthStreamingMode(payload.size)
             c.outputStream.use { it.write(payload) }
             if (c.responseCode != 200) throw HttpError(c.responseCode)
@@ -96,7 +99,7 @@ internal class PlanResponses(private val credential: () -> Grant) {
                     }
                     "response.completed" -> return true
                     "response.failed", "response.incomplete", "error" ->
-                        throw IOException("ChatGPT response did not complete")
+                        throw IOException(if (event.toString().contains("usage_limit")) "ChatGPT plan limit reached" else "Response interrupted")
                 }
                 return false
             }

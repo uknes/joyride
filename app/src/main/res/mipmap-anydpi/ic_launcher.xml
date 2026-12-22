@@ -1,13 +1,8 @@
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@drawable/ic_launcher_background" />
     <foreground>
-        <inset android:drawable="@drawable/capri_mark"
-            android:insetLeft="19%" android:insetTop="19%"
-            android:insetRight="19%" android:insetBottom="19%" />
+        <inset android:drawable="@drawable/capri_face"
+            android:insetLeft="7%" android:insetTop="7%"
+            android:insetRight="7%" android:insetBottom="7%" />
     </foreground>
-    <monochrome>
-        <inset android:drawable="@drawable/notification_cursor"
-            android:insetLeft="19%" android:insetTop="19%"
-            android:insetRight="19%" android:insetBottom="19%" />
-    </monochrome>
 </adaptive-icon>

@@ -12,7 +12,7 @@
     <string name="replay_setup">Replay setup</string>
     <string name="sign_out">Sign out</string>
     <string name="widget_name">Start Capri</string>
-    <string name="widget_description">Start a legacy SkyDive voice session with Capri.</string>
+    <string name="widget_description">Open Capri.</string>
     <string name="add_widget">Add Widget to Home</string>
     <string name="add_tile">Add to Quick Settings</string>
     <string name="tile_active">Active</string>

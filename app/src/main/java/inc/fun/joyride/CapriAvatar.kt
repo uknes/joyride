@@ -42,7 +42,7 @@ internal object CapriAvatar {
 
     fun display(view: ImageView) {
         val saved = file(view.context)
-        view.setImageResource(R.drawable.capri_mark)
+        view.setImageResource(R.drawable.capri_neutral)
         if (saved.isFile) runCatching {
             view.setImageDrawable(ImageDecoder.decodeDrawable(ImageDecoder.createSource(saved)))
         }

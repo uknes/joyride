@@ -18,6 +18,75 @@ class SkydiveWindows : AccessibilityService() {
         var instance: SkydiveWindows? = null
             private set
     }
+    private var fastPanel: View? = null
+    private fun closeFast() {
+        val view = fastPanel ?: return
+        fastPanel = null
+        if (view.isAttachedToWindow) getSystemService(WindowManager::class.java)!!.removeViewImmediate(view)
+    }
+    internal fun offerFast(cmd: inc.`fun`.joyride.plan.Phone.Command) {
+        closeFast()
+        val panel = android.widget.LinearLayout(this)
+        val confirmButton = android.widget.Button(this).apply {
+            text = cmd.label
+            maxLines = 2
+            maxWidth = (resources.displayMetrics.widthPixels * .72f).toInt()
+            filterTouchesWhenObscured = true
+        }
+        panel.addView(confirmButton)
+        panel.addView(android.widget.Button(this).apply {
+            text = "×"
+            contentDescription = "Cancel"
+            setOnClickListener { closeFast() }
+        })
+        val lp = WindowManager.LayoutParams(-2,-2,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            android.graphics.PixelFormat.TRANSLUCENT).apply {
+            gravity = android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
+            y = (resources.displayMetrics.density*48).toInt()
+        }
+        getSystemService(WindowManager::class.java)!!.addView(panel,lp)
+        fastPanel = panel
+        val deadline = android.os.SystemClock.elapsedRealtime()+30000
+        panel.postDelayed({ if (fastPanel===panel) closeFast() },30000)
+        confirmButton.setOnClickListener {
+            if (fastPanel!==panel) return@setOnClickListener
+            closeFast()
+            val ok = runCatching {
+                check(android.os.SystemClock.elapsedRealtime()<deadline && SkydiveForeground.active==null)
+                val t = requireNotNull(target())
+                check(t.app !in setOf("com.android.settings","com.android.systemui","com.miui.securitycenter"))
+                val root = requireNotNull(rootInActiveWindow)
+                check(root.windowId==t.id && root.packageName?.toString()==t.app)
+                if (cmd.action=="back") return@runCatching performGlobalAction(GLOBAL_ACTION_BACK)
+                val queue = ArrayDeque<AccessibilityNodeInfo>()
+                queue.add(root)
+                val matches = mutableListOf<AccessibilityNodeInfo>()
+                var visited = 0
+                while (queue.isNotEmpty()) {
+                    check(++visited <= 600)
+                    val node = queue.removeFirst()
+                    check(!node.isPassword)
+                    if (node.isVisibleToUser && node.isEnabled) {
+                        if (cmd.action=="scroll" && node.isScrollable) matches.add(node)
+                        if (cmd.action=="tap" && node.isClickable &&
+                            listOf(node.text,node.contentDescription).any { it?.toString()?.equals(cmd.value,true)==true }) matches.add(node)
+                    }
+                    check(queue.size+node.childCount<=600)
+                    for (i in 0 until node.childCount) node.getChild(i)?.let { queue.add(it) }
+                }
+                val node = matches.single()
+                check(node.refresh() && node.isVisibleToUser && node.isEnabled && !node.isPassword && target()?.id==t.id)
+                node.performAction(when {
+                    cmd.action=="tap" -> AccessibilityNodeInfo.ACTION_CLICK
+                    cmd.value=="up" -> AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+                    else -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                })
+            }.getOrDefault(false)
+            if (!ok) android.widget.Toast.makeText(this,"No unique safe target",android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
     override fun onServiceConnected() {
         instance = this
         // Restore Joy if Android killed the previous process before the session could end.
@@ -25,6 +94,7 @@ class SkydiveWindows : AccessibilityService() {
         MainActivity.update()
     }
     override fun onUnbind(intent: Intent): Boolean {
+        closeFast()
         dismissEndAlert()
         binding = null
         instance = null
@@ -32,8 +102,9 @@ class SkydiveWindows : AccessibilityService() {
         MainActivity.update()
         return super.onUnbind(intent)
     }
-    override fun onInterrupt() { SkydiveForeground.active?.end() }
+    override fun onInterrupt() { closeFast(); SkydiveForeground.active?.end() }
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        if (fastPanel != null && getSystemService(KeyguardManager::class.java)!!.isKeyguardLocked) closeFast()
         val active = SkydiveForeground.active ?: return
         if (event.eventType == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START) active.interruptInput()
         active.observe()

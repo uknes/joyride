@@ -13,7 +13,7 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.net.ssl.HttpsURLConnection
 
 /** Public-client PKCE. Only the system browser sees the login page. */
-class ChatLogin(context: Context) {
+class ChatLogin(context: Context, private val plan: Boolean = false) {
     companion object {
         // Finish before Android's three-minute shortService limit, including the last socket read.
         private const val CALLBACK_TIMEOUT_MS = 170_000L
@@ -22,11 +22,11 @@ class ChatLogin(context: Context) {
 
     private val returnMessage = context.getString(R.string.return_to_finish)
     private val declinedMessage = context.getString(R.string.login_cancelled)
-    private val store = context.getSharedPreferences("account", Context.MODE_PRIVATE)
+    private val store = context.getSharedPreferences(if (plan) "capri_plan" else "account", Context.MODE_PRIVATE)
     private val client = "app_EMoamEEZ73f0CkXaXp7hrann"
     private val issuer = "https://auth.openai.com"
     private val callback = "http://127.0.0.1:1455/auth/callback"
-    private val alias = "joyride.login"
+    private val alias = if (plan) "capri.plan" else "joyride.login"
     val signedIn get() = store.contains("session")
 
     private fun key(): Key {
@@ -69,7 +69,7 @@ class ChatLogin(context: Context) {
             }
         }
         query.forEach { (k,v) -> url.appendQueryParameter(k,v) }
-        val code = receiveCode(url.build(), state, openBrowser)
+        val code = receiveCode(url.build(), state, openBrowser).getQueryParameter("code")!!
         // Android can block DNS for the whole time the browser is in front.
         // Close the listener first and hold the one-time code only in memory.
         awaitReturn()
@@ -77,9 +77,9 @@ class ChatLogin(context: Context) {
             "redirect_uri" to callback, "code_verifier" to verifier))
     }
 
-    private suspend fun receiveCode(
+    internal suspend fun receiveCode(
         url: Uri, state: String, openBrowser: suspend (Uri, cancel: () -> Unit) -> Boolean
-    ): String {
+    ): Uri {
         ServerSocket().use { server ->
             server.reuseAddress = true
             server.bind(InetSocketAddress("127.0.0.1", 1455))
@@ -121,7 +121,8 @@ class ChatLogin(context: Context) {
                             "Content-Type: text/plain; charset=utf-8\r\nConnection: close\r\nContent-Length: ${body.size}\r\n\r\n").toByteArray())
                         output.write(body)
                     }
-                    return code ?: throw Denied()
+                    if (code == null) throw Denied()
+                    return uri
                 }
             }
             throw SocketTimeoutException("Sign-in expired")
@@ -131,7 +132,7 @@ class ChatLogin(context: Context) {
     class Denied : Exception()
     class ExchangeFailed(val status: Int) : Exception()
 
-    private fun readSession(): JSONObject {
+    internal fun readSession(): JSONObject {
         val data = Base64.decode(store.getString("session", ""), Base64.NO_WRAP)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, data.copyOf(12)))
@@ -165,11 +166,15 @@ class ChatLogin(context: Context) {
                 .put("account_id", access.accountId)
                 .put("refresh_token", result.optString("refresh_token").ifEmpty { fields["refresh_token"] })
                 .put("expires", System.currentTimeMillis() + result.optLong("expires_in", 3600) * 1000)
+            saveSession(auth)
+            return access
+        } finally { request.disconnect() }
+    }
+
+    internal fun saveSession(auth: JSONObject) {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, key())
             val bytes = cipher.iv + cipher.doFinal(auth.toString().toByteArray())
             check(store.edit().putString("session", Base64.encodeToString(bytes, Base64.NO_WRAP)).commit())
-            return access
-        } finally { request.disconnect() }
     }
 }

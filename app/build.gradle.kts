@@ -11,12 +11,13 @@ android {
         applicationId = "com.wyndrix.carpi"
         minSdk = 33
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "1.0.0"
         ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     sourceSets.named("main") {
+        res.directories.add("../private-art/res")
         java.directories.add("../kernel/service/src")
         kotlin.directories.add("../kernel/service/src")
         assets.directories.add("../kernel/runtime")
@@ -41,7 +42,7 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (releaseStore != null) signingConfig = signingConfigs.getByName("prototype")
         }
-        debug { applicationIdSuffix = ".debug" }
+
     }
 }
 
