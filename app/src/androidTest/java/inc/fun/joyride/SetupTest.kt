@@ -141,30 +141,19 @@ class SetupTest {
         }
     }
 
-    @Test fun homeCreditLinksOnlyFunIncToItsProfile() {
+    @Test fun skyDiveOffersFastWithoutBrowser() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            var opened: Intent? = null
-            val host = object : ContextWrapper(context) {
-                override fun startActivity(intent: Intent) { opened = intent }
-            }
-            val credit = HomeView(host, {}, {}, {}).descendants().filterIsInstance<TextView>()
-                .single { it.text.toString() == "By Wyndrix · based on fun.inc\nUnofficial fan project · Not affiliated with OpenAI" }
-            val text = credit.text as Spanned
-            val link = credit.urls.single()
-            assertEquals("fun.inc", text.toString().substring(text.getSpanStart(link), text.getSpanEnd(link)))
-            assertTrue(credit.movementMethod is LinkMovementMethod)
-            link.onClick(credit)
-            assertEquals(Intent.ACTION_VIEW, opened?.action)
-            assertEquals("https://x.com/fundotinc", opened?.dataString)
+            var switched = false
+            val home = HomeView(context, {}, {}) { switched = true }
+            home.descendants().filterIsInstance<Button>().single { it.text == "Fast" }.performClick()
+            assertTrue(switched)
         }
     }
 
-    @Test fun welcomeSurvivesRecreationAndRequiresSignIn() = withSetup(false, false) {
+    @Test fun skyDiveSignInSurvivesRecreation() = withSetup(false, false) {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.awaitText("Hi, I'm Capri.")
+            scenario.awaitText("Sign in with ChatGPT")
             scenario.recreate()
-            scenario.awaitText("Hi, I'm Capri.")
-            scenario.onActivity { it.button("Next").performClick() }
             scenario.awaitText("Connect your ChatGPT account")
             scenario.awaitText(context.getString(R.string.sharing_notice))
             scenario.awaitText("Sign in with ChatGPT")
@@ -190,7 +179,7 @@ class SetupTest {
                 assertTrue(eligibility.movementMethod is LinkMovementMethod)
                 assertEquals("https://openai.com/index/meet-skydive/", eligibility.urls.single().url)
                 assertTrue(context.getString(R.string.switch_account) in texts)
-                assertTrue("Open ChatGPT" in texts)
+                assertTrue("Fast" in texts)
                 assertFalse("Back to home" in texts)
                 assertTrue(home.descendants().none { it is Button && it.text == "Start" && it.isShown })
             }
@@ -309,7 +298,7 @@ class SetupTest {
             .single { it.provider.packageName == context.packageName }
         assertEquals(context.getString(R.string.app_name), context.applicationInfo.loadLabel(context.packageManager).toString())
         assertEquals("Start Capri", provider.loadLabel(context.packageManager))
-        assertEquals("Start a legacy SkyDive voice session with Capri.", provider.loadDescription(context).toString())
+        assertEquals("Open Capri.", provider.loadDescription(context).toString())
         assertEquals(1, provider.targetCellWidth)
         assertEquals(1, provider.targetCellHeight)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->

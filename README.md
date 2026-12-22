@@ -56,5 +56,5 @@ Run `./scripts/release.sh` to test, sign, and verify. Attach `joyride.apk` and `
 
 The `feature/carpi-companion` branch introduces the **Capri** visual identity
 and separate `com.wyndrix.carpi` app package. See
-[Capri companion architecture and private avatar import](docs/carpi-companion.md).
+[Capri companion Fast mode and private artwork](docs/carpi-companion.md).
 The original SkyDive controller remains available where eligible.

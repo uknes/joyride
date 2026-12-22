@@ -96,7 +96,6 @@ class MainActivity : ComponentActivity() {
         show(when {
             live -> Page.HOME
             saved != null -> saved
-            !setup.getBoolean("welcomed", false) -> Page.WELCOME
             !login.signedIn -> Page.SIGN_IN
             !setup.getBoolean("finished", false) -> Page.ACCESS
             else -> Page.HOME
@@ -133,7 +132,7 @@ class MainActivity : ComponentActivity() {
             Page.ACCESS -> SetupView(this, true, ::goBack, ::enableAccess, ::skip)
             Page.HOME -> HomeView(this, {
                 if (live) SkydiveForeground.active?.end() else startVoice()
-            }, ::options) { browse(Uri.parse("https://chatgpt.com/")) }
+            }, ::options) { finish() }
         }
         pages.addView(screen, MATCH_PARENT, MATCH_PARENT)
         if (intro != null) {

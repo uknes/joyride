@@ -1,58 +1,17 @@
 # Capri for Android
 
-Package: `com.wyndrix.carpi` (debug: `com.wyndrix.carpi.debug`). The internal
-Kotlin namespace remains unchanged to avoid destabilizing the accessibility,
-WebRTC and native command runtime. This is an independent install, not an
-in-place upgrade of Joyride.
+The launcher opens Fast. Choose SkyDive from the model menu for the original WebRTC controller. Fast and SkyDive store independent credentials. This build uses com.wyndrix.carpi, separate from the earlier com.wyndrix.carpi.debug app.
 
-## Artwork
+## Fast
 
-CapriCore's [character asset notice](https://github.com/CapriChooms/CapriCore/blob/main/docs/character-assets.md)
-and [licensing policy](https://github.com/CapriChooms/CapriCore/blob/main/docs/licensing.md)
-say its code license does not cover character artwork, including the supplied
-icon. This branch uses an original monogram and does not redistribute those
-assets. If you have the right to use them, download a PNG from
-[CapriCore's sprite catalog](https://github.com/CapriChooms/CapriCore/tree/main/assets/capri/sprites/v1)
-(e.g. capri-neutral.png or capri-idle-happy.png) and select **Import avatar** on
-the welcome screen or **Import Capri artwork** in the home menu. The selected
-image is decoded with a bounded size and stored privately on the device.
-Reset avatar removes that private copy. Nothing is automatically uploaded.
-Pose animation and voice identity are not implemented in this milestone.
+Continue with ChatGPT opens the system browser. Approve the account registration and return to Capri. The app verifies the OpenID token and checks plan scopes. The picker loads visible models for this account. Default selection prefers labels containing Instant, Fast, Mini or Nano, then the first available entry. These are name hints, not a measured speed guarantee. Plan limits apply.
 
-## Next controller: subscription-backed ChatGPT
+Fast sends the latest 12 exchanges from local preferences plus the new message to the Responses endpoint. New chat clears history. Sign out attempts to revoke the refresh token and clears local credentials and history. The installation keeps its registration for reauthorization. Speech recognition and speech synthesis use Android providers, which may use a network connection.
 
-There is now an official [Sign in with ChatGPT open-source flow](https://developers.openai.com/siwc/token-sharing-open-source).
-It supports eligible plan-backed Responses requests without a separate API key.
-It requires dynamic client registration, its own user consent, and a stable
-opaque host ID. Do not reuse the legacy SkyDive token or borrow another
-application's OAuth client ID for this flow.
+Phone commands require confirmation. App launch, settings, web and map search, dialer, SMS composer, timer and Home use Android intents. Back, scroll and exact-label taps require Capri Controls. After confirming, bring the destination app forward and tap the action strip within 30 seconds. Ambiguous controls are rejected. Fast sends no screen pixels or node text. It does not autonomously operate a series of screens. SkyDive uses separate screen and microphone permissions.
 
-The [preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
-explicitly exclude audio/video inputs and native computer use. Responses supports
-text, image inputs when the model supports them, and custom function tools.
-It does not grant access to the user's existing ChatGPT chat history.
-The official [Realtime WebRTC guide](https://developers.openai.com/api/docs/guides/realtime-webrtc)
-requires API project credentials. We therefore cannot simply switch the current
-SkyDive SDP endpoint to an Instant model.
+## Building
 
-Proposed native implementation:
+Supply your own PNGs under private-art/res/drawable-nodpi named capri_face.png, capri_neutral.png, capri_attentive.png, capri_thinking.png and capri_happy.png. The public workflow supplies fallback images. Run ./gradlew :app:testDebugUnitTest :app:assembleDebug. The private portrait pack uses the images capri-neutral.png and capri-idle-{attentive,happy,thinking}.png from [CapriCore](https://github.com/CapriChooms/CapriCore/tree/29bb5a05ddfa6fa5a082f1b092f698e4b73c6950/assets/capri/sprites/v1). The icon crops the neutral portrait. Review the [artwork notice](https://github.com/CapriChooms/CapriCore/blob/main/docs/character-assets.md) before redistribution.
 
-1. Register Capri through official OSS OAuth; store per-account issued client
-   ID, refresh token and access token securely, validate ID token and scopes.
-2. Discover eligible models and stream Responses over HTTPS/SSE. Persist
-   conversation history locally, since preview requests require store=false.
-3. Use Android speech recognition/TTS only with user consent; do not assume
-   subscription access includes realtime voice.
-4. Add custom phone tools to the model. Screen snapshots, when explicitly
-   shared, are separate image inputs. Route confirmed, allowlisted tools through
-   existing command validation, freshness gates and Accessibility safeguards.
-   Stop on screen lock, grant revocation or session timeout.
-5. If a separate peer transport is needed, own the signaling and WebRTC
-   connection between trusted user-controlled components; the model API itself
-   still uses its documented transport. No remote control server is necessary
-   for an on-device direct HTTPS design.
-
-Status: legacy SkyDive transport remains unchanged and visibly labeled. The
-normal-chat shortcut launches the official site; it is not an integrated model
-or controller. No new credentials, inference requests or access bypass were
-introduced. A separate `PlanResponses` transport now implements model discovery and text SSE streaming for a scoped SIWC grant, with unit-test fixtures. It is intentionally not wired to the UI until separate OAuth registration, ID-token verification, and encrypted storage are implemented. New provider integration is not complete.
+[OpenAI sign-in](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) · [Plan limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)

@@ -2,7 +2,6 @@ package inc.`fun`.joyride
 
 import android.app.AlertDialog
 import android.content.Intent
-import android.content.res.ColorStateList
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -44,10 +43,10 @@ class FastActivity : ComponentActivity() {
     private lateinit var menu: Button
     private lateinit var bar: LinearLayout
     private var history = JSONArray()
-    private var spoken = false
     private val red = 0xffff526f.toInt()
     private val dark = 0xff221d29.toInt()
     private val voice = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        render()
         val words = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
         if (result.resultCode==RESULT_OK && !words.isNullOrBlank() && job?.isActive!=true) {
             input.setText(words)
@@ -238,6 +237,7 @@ class FastActivity : ComponentActivity() {
     private suspend fun refreshModels() {
         models = withContext(Dispatchers.IO) { api.models() }
         selected = models.firstOrNull { it.slug==prefs.getString("model","") } ?: Phone.fastest(models)
+        picker.text = selected?.displayName?.take(20)?.plus("  ▾") ?: "Fast  ▾"
         if(selected==null) toast("No eligible models on this account")
     }
     private fun loadModels() = task { refreshModels() }
