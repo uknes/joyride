@@ -46,22 +46,25 @@ jobs:
       - name: Prepare public fallback illustrations
         run: |
           mkdir -p private-art/res/drawable-nodpi
+          i=0
           for pose in neutral happy thinking attentive face; do
-            cp app/src/main/res/drawable-nodpi/cursor.png "private-art/res/drawable-nodpi/capri_$pose.png"
+            convert app/src/main/res/drawable-nodpi/cursor.png -set comment "$pose" -alpha on -bordercolor "rgba(0,0,0,0)" -border "$((++i))" "private-art/res/drawable-nodpi/capri_$pose.png"
           done
       - name: Compile and test Android
-        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
-      - name: Verify debug signature and package
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease
+      - name: Verify unsigned release package
         run: |
-          apk=app/build/outputs/apk/debug/app-debug.apk
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
           tools="$ANDROID_HOME/build-tools/37.0.0"
-          "$tools/apksigner" verify --verbose "$apk"
           "$tools/aapt" dump badging "$apk" > /tmp/capri-badging.txt
           grep -F "package: name='com.wyndrix.carpi'" /tmp/capri-badging.txt
+          ! grep -q 'application-debuggable' /tmp/capri-badging.txt
+          "$tools/aapt2" dump resources "$apk" > app/build/outputs/apk/release/resources.txt
+          cp /tmp/capri-badging.txt app/build/outputs/apk/release/badging.txt
           sha256sum "$apk"
       - name: Upload Capri APK
         uses: actions/upload-artifact@v4
         with:
-          name: Capri-debug
-          path: app/build/outputs/apk/debug/*.apk
+          name: Capri-release-unsigned
+          path: app/build/outputs/apk/release/
           if-no-files-found: error
