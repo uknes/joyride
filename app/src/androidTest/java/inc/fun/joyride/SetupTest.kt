@@ -141,11 +141,12 @@ class SetupTest {
         }
     }
 
-    @Test fun skyDiveOffersFastWithoutBrowser() {
+    @Test fun homeHasOneStartAndEngineSelector() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             var switched = false
             val home = HomeView(context, {}, {}) { switched = true }
-            home.descendants().filterIsInstance<Button>().single { it.text == "Fast" }.performClick()
+            assertEquals(1, home.descendants().filterIsInstance<Button>().count { it.text == "Start" })
+            home.descendants().single { it.contentDescription == "Choose model" }.performClick()
             assertTrue(switched)
         }
     }

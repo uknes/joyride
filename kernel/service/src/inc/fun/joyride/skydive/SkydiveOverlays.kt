@@ -6,11 +6,12 @@ import android.view.*
 import android.view.WindowManager.LayoutParams.*
 import android.widget.*
 import inc.`fun`.joyride.R
+import inc.`fun`.joyride.CapriPet
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
 /** The cursor, ink and messages never intercept user touches. */
-internal class SkydiveOverlays(private val ax: SkydiveWindows, announcementMs: Long) : AutoCloseable {
+internal class SkydiveOverlays(private val ax: SkydiveWindows, announcementMs: Long, private val fast: Boolean = false) : AutoCloseable {
     private val wm = ax.getSystemService(WindowManager::class.java)!!
     private fun dp(v: Int) = (v * ax.resources.displayMetrics.density).roundToInt()
     private fun layout(w: Int, h: Int, flags: Int) = WindowManager.LayoutParams(w, h, TYPE_ACCESSIBILITY_OVERLAY,
@@ -24,16 +25,18 @@ internal class SkydiveOverlays(private val ax: SkydiveWindows, announcementMs: L
     private val banner = SkydiveAnnouncement(ax, announcementMs)
     private val ink = SkydiveInk(ax)
     private val pointer = SkydivePointer(ax)
+    val pet = if (fast) CapriPet(ax) else null
     private val layer = FrameLayout(ax).apply {
         clipChildren = false
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         addView(ink, MATCH_PARENT, MATCH_PARENT)
-        addView(pointer, MATCH_PARENT, MATCH_PARENT)
+        pet?.let { addView(it, MATCH_PARENT, MATCH_PARENT) }
+        if (!fast) addView(pointer, MATCH_PARENT, MATCH_PARENT)
         addView(banner, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
             .apply { setMargins(dp(16), topInset + dp(8), dp(16), dp(48)) })
     }
     init {
-        pointer.connecting()
+        if (!fast) pointer.connecting()
         wm.addView(layer, layout(MATCH_PARENT, MATCH_PARENT, FLAG_NOT_TOUCHABLE or FLAG_KEEP_SCREEN_ON))
     }
 
@@ -56,7 +59,7 @@ internal class SkydiveOverlays(private val ax: SkydiveWindows, announcementMs: L
     }
 
     fun point(x: Float, y: Float, press: Boolean, travelMs: Long = 100) {
-        pointer.point(x, y, press, travelMs)
+        if (!fast) pointer.point(x, y, press, travelMs)
     }
 
     fun targetChanged(available: Boolean) {

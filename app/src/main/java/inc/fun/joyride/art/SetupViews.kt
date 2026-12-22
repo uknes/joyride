@@ -264,12 +264,12 @@ private class SkydiveAccessView(context: Context, switch: () -> Unit) :
     }
 }
 
-internal class HomeView(context: Context, start: () -> Unit, options: (View) -> Unit, openChat: () -> Unit) :
+internal class HomeView(context: Context, start: () -> Unit, options: (View) -> Unit, chooseModel: () -> Unit) :
     LinearLayout(context) {
     private val content = LinearLayout(context).apply { orientation = VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
     private var access: SkydiveAccessView? = null
     private val status = context.label("").apply { accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE }
-    private val mode = context.label("SkyDive", 13, 0xffff7890.toInt(), 600)
+    private val mode = context.label("Fast", 13, 0xffff7890.toInt(), 600).apply { contentDescription="Choose model";setOnClickListener { chooseModel() };setPadding(0,context.dp(8),0,context.dp(8)) }
     private val menu = ImageButton(context).apply {
         setImageResource(R.drawable.more)
         setBackgroundResource(R.drawable.more_background)
@@ -280,7 +280,6 @@ internal class HomeView(context: Context, start: () -> Unit, options: (View) -> 
     private val button = context.pill("Start", tap = start).apply {
         setOnLongClickListener { options(menu); true }
     }
-    private val chat = context.pill("Fast", false, openChat)
 
     init {
         orientation = VERTICAL
@@ -296,7 +295,6 @@ internal class HomeView(context: Context, start: () -> Unit, options: (View) -> 
         content.addView(mode, MATCH_PARENT, WRAP_CONTENT)
         content.addView(status, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(12); bottomMargin = context.dp(12) })
         content.addView(button, MATCH_PARENT, WRAP_CONTENT)
-        addView(chat, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(12) })
 
     }
 
@@ -310,16 +308,16 @@ internal class HomeView(context: Context, start: () -> Unit, options: (View) -> 
         panel.show(signing, finishing, canResume, error)
     }
 
-    fun show(live: Boolean, pending: Boolean, message: String, addWidget: (() -> Unit)? = null) {
+    fun show(live: Boolean, pending: Boolean, message: String, addWidget: (() -> Unit)? = null, engine:String="SkyDive", signedIn:Boolean=true) {
         access?.let { removeView(it); access = null }
         content.visibility = VISIBLE
-        mode.text = when { live -> "SkyDive · active"; pending -> "SkyDive · connecting"; else -> "SkyDive" }
-        button.text = if (live) "Stop" else "Start"
+        mode.text = if(live) "$engine · active" else if(pending) "$engine · connecting" else "$engine ▾"
+        mode.isEnabled=!live && !pending
+        button.text = if (live) "Stop" else if(!signedIn) "Connect ChatGPT" else "Start"
         button.contentDescription = context.getString(if (live) R.string.stop_session else R.string.start_voice)
         button.isEnabled = live || !pending
         button.isLongClickable = !live && !pending
         menu.visibility = if (live || pending) INVISIBLE else VISIBLE
-        chat.isEnabled = !live && !pending
         if (addWidget != null && !live && !pending && message.isEmpty()) {
             status.setText(R.string.add_widget)
             status.setTextColor(0xffff7890.toInt())

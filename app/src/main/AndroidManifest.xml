@@ -8,7 +8,6 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
     <queries>
         <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
-        <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
         <intent><action android:name="android.speech.RecognitionService"/></intent>
         <intent><action android:name="android.support.customtabs.action.CustomTabsService"/></intent>
         <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.HOME"/></intent>
@@ -17,15 +16,15 @@
     <application android:label="@string/app_name" android:theme="@style/App"
         android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
         android:allowBackup="false" android:dataExtractionRules="@xml/backup" android:usesCleartextTraffic="false">
-        <activity android:name="inc.fun.joyride.MainActivity" android:exported="false" android:launchMode="singleTop"/>
-        <activity android:name="inc.fun.joyride.FastActivity" android:windowSoftInputMode="adjustResize" android:exported="true" android:launchMode="singleTask">
+        <activity android:name="inc.fun.joyride.MainActivity" android:exported="false" android:launchMode="singleTask"/>
+        <activity-alias android:name="inc.fun.joyride.FastActivity" android:targetActivity="inc.fun.joyride.MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-        </activity>
+        </activity-alias>
         <activity-alias android:name="${applicationId}.WidgetStart"
-            android:targetActivity="inc.fun.joyride.FastActivity" android:exported="false"/>
+            android:targetActivity="inc.fun.joyride.MainActivity" android:exported="false"/>
         <receiver android:name="inc.fun.joyride.StartWidget" android:exported="false" android:label="@string/widget_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>

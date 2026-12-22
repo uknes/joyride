@@ -8,14 +8,15 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.combine
 
 class StartTile : TileService() {
     private val scope = MainScope()
 
     override fun onStartListening() {
         scope.launch {
-            SkydiveForeground.session.collect { session ->
-                showSession(session != null || FastSession.active != null)
+            combine(SkydiveForeground.session, FastSession.session) { sky, fast -> sky != null || fast != null }.collect { active ->
+                showSession(active)
             }
         }
     }

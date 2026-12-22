@@ -53,6 +53,7 @@ class SkydiveForeground : android.app.Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "stop") { end(); stopSelf(); return START_NOT_STICKY }
         if (active != null) return START_NOT_STICKY
+        if (inc.`fun`.joyride.FastSession.active != null) { stopSelf(); return START_NOT_STICKY }
         val projection = intent?.getParcelableExtra("projection", Intent::class.java)
         val task = intent?.getStringExtra("task")
         val access = SkydiveWindows.instance

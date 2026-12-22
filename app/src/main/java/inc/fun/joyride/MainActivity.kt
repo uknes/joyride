@@ -28,6 +28,7 @@ import androidx.activity.ComponentActivity
 import androidx.browser.auth.AuthTabIntent
 import androidx.browser.customtabs.CustomTabsClient
 import inc.`fun`.joyride.art.*
+import inc.`fun`.joyride.plan.*
 import inc.`fun`.joyride.skydive.SkydiveForeground
 import inc.`fun`.joyride.skydive.SkydiveWindows
 import kotlinx.coroutines.*
@@ -44,7 +45,17 @@ class MainActivity : ComponentActivity() {
     private enum class Page { WELCOME, SIGN_IN, ACCESS, HOME }
     private val login by lazy { ChatLogin(applicationContext) }
     private val setup by lazy { getSharedPreferences("setup", MODE_PRIVATE) }
-    private val live get() = SkydiveForeground.active != null
+    private val planLogin by lazy { PlanLogin(applicationContext) }
+    private val planApi by lazy { PlanResponses(planLogin::current) }
+    private val fastPrefs by lazy { getSharedPreferences("fast", MODE_PRIVATE) }
+    private val fastSelected get() = FastSession.active!=null || (SkydiveForeground.active==null && setup.getString("engine","fast")=="fast")
+    private val signedIn get() = if(fastSelected) planLogin.signedIn else login.signedIn
+    private val live get() = SkydiveForeground.active != null || FastSession.active != null
+    private var models = emptyList<PlanResponses.Model>()
+    private var selectedModel:PlanResponses.Model? = null
+    private var loadingModels=false
+    private val engineScope=MainScope()
+    private val engineLabel get()=if(fastSelected) selectedModel?.displayName ?: fastPrefs.getString("modelLabel",null) ?: "Fast" else "SkyDive"
     private val connected get() = SkydiveWindows.instance != null
     private val controls by lazy { ComponentName(this, SkydiveWindows::class.java) }
     private val accessGuide = AccessGuide.current()
@@ -96,8 +107,6 @@ class MainActivity : ComponentActivity() {
         show(when {
             live -> Page.HOME
             saved != null -> saved
-            !login.signedIn -> Page.SIGN_IN
-            !setup.getBoolean("finished", false) -> Page.ACCESS
             else -> Page.HOME
         })
     }
@@ -131,8 +140,8 @@ class MainActivity : ComponentActivity() {
             Page.SIGN_IN -> SetupView(this, false, ::goBack, ::signIn) {}
             Page.ACCESS -> SetupView(this, true, ::goBack, ::enableAccess, ::skip)
             Page.HOME -> HomeView(this, {
-                if (live) SkydiveForeground.active?.end() else startVoice()
-            }, ::options) { finish() }
+                if (live) { FastSession.active?.end(); SkydiveForeground.active?.end() } else startVoice()
+            }, ::options, ::chooseEngine)
         }
         pages.addView(screen, MATCH_PARENT, MATCH_PARENT)
         if (intro != null) {
@@ -152,7 +161,7 @@ class MainActivity : ComponentActivity() {
 
     private fun goBack() {
         when (page) {
-            Page.SIGN_IN -> { unwrapped = true; show(Page.WELCOME) }
+            Page.SIGN_IN -> show(Page.HOME)
             Page.ACCESS -> {
                 if (accessStep != AccessStep.INTRO && controlsEnabled) return finishSetup()
                 when (accessStep) {
@@ -161,7 +170,7 @@ class MainActivity : ComponentActivity() {
                         accessStep = AccessStep.INTRO
                         show(Page.ACCESS, rebuild = true)
                     }
-                    AccessStep.INTRO -> if (pendingStart) skip() else show(Page.SIGN_IN)
+                    AccessStep.INTRO -> if (pendingStart) skip() else show(Page.HOME)
                 }
             }
             else -> Unit
@@ -169,7 +178,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refresh() {
-        if (page == Page.HOME && denialPending && !live) {
+        if (page == Page.HOME && denialPending && !live && !fastSelected) {
             denialPending = false
             accessDenied = true
             widgetStart = false
@@ -179,14 +188,9 @@ class MainActivity : ComponentActivity() {
             signInError = null
             offerWidget = false
         }
-        if (page == Page.SIGN_IN && awaitingLogin && login.signedIn) {
+        if (page == Page.SIGN_IN && awaitingLogin && signedIn) {
             awaitingLogin = false
             return show(Page.ACCESS)
-        }
-        if ((page == Page.ACCESS || page == Page.HOME) && !login.signedIn && !live) {
-            pendingStart = false
-            controlsWait.deadline = 0L
-            return show(Page.SIGN_IN)
         }
         if (page == Page.ACCESS && (accessStep != AccessStep.INTRO || pendingStart) && controlsEnabled) return finishSetup()
         when (val view = current) {
@@ -197,7 +201,7 @@ class MainActivity : ComponentActivity() {
                     if (browserUrl == null) "Opening sign-in…" else "Continue sign-in", busy = browserUrl == null)
                 else view.show(title,
                     signInError ?: getString(R.string.sharing_notice),
-                    if (login.signedIn) "Continue" else "Sign in with ChatGPT")
+                    if (signedIn) "Continue" else "Sign in with ChatGPT")
             } else {
                 val title = "Enable phone controls"
                 val controls = getString(R.string.controls_name)
@@ -208,13 +212,10 @@ class MainActivity : ComponentActivity() {
                     "Enable app access", canSkip = true)
             }
             is HomeView -> {
-                if ((accessDenied || awaitingLogin) && !live) {
-                    if (signing || (accessDenied && (!awaitingLogin || signInError != null))) {
-                        return view.showAccount(signing, finishingLogin, browserUrl != null, signInError, ::signIn)
-                    }
-                    message = signInError.orEmpty()
-                    awaitingLogin = false
-                    accessDenied = false
+                if(!signing && awaitingLogin) {
+                    awaitingLogin=false
+                    if(signedIn)accessDenied=false
+                    if(signInError!=null) message=signInError.orEmpty()
                 }
                 if (controlsWait.deadline != 0L && visible.value === this) {
                     main.removeCallbacks(reconnectTimeout)
@@ -233,7 +234,7 @@ class MainActivity : ComponentActivity() {
                     offerWidget = offerWidget || StartWidget.takeOffer(this, setup)
                 }
                 val status = if (controlsWait.deadline != 0L) getString(R.string.controls_wait) else message
-                view.show(live, pendingStart, status, if (offerWidget) ::addWidget else null)
+                view.show(live, pendingStart || signing || loadingModels, status, if (offerWidget) ::addWidget else null, engineLabel, signedIn && !accessDenied)
             }
         }
     }
@@ -263,8 +264,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun signIn() {
-        val switching = page == Page.HOME
-        if (!switching && login.signedIn) return show(Page.ACCESS)
+        val useFast=fastSelected
+        val switching = signedIn
+        if (page!=Page.HOME && signedIn) return show(Page.ACCESS)
         awaitingLogin = true
         if (signing) {
             try {
@@ -288,15 +290,17 @@ class MainActivity : ComponentActivity() {
         }
         loginScope.launch {
             val failure = runCatching {
-                auth.login(switching = switching, openBrowser = { uri, cancel ->
+                val open:suspend (Uri,()->Unit)->Boolean = { uri, cancel ->
                     withContext(Dispatchers.Main) {
                         val activity = awaitActivity()
                         activity.startForegroundService(service)
                         cancelCallback = cancel
                         browserUrl = uri
-                        activity.openSignIn(uri)
+                        if(useFast) { activity.startActivity(Intent(Intent.ACTION_VIEW,uri)); false }
+                        else activity.openSignIn(uri)
                     }
-                }, awaitReturn = {
+                }
+                val returned:suspend ()->Unit = {
                     withContext(Dispatchers.Main) {
                         finishCallback()
                         finishingLogin = true
@@ -304,7 +308,9 @@ class MainActivity : ComponentActivity() {
                         awaitActivity()
                         Unit
                     }
-                })
+                }
+                if(useFast) PlanLogin(app).login(open,returned)
+                else auth.login(switching = switching, openBrowser = open, awaitReturn = returned)
             }.exceptionOrNull()
             withContext(Dispatchers.Main) {
                 finishCallback()
@@ -319,6 +325,7 @@ class MainActivity : ComponentActivity() {
                     is ChatLogin.ExchangeFailed -> "OpenAI couldn’t complete sign-in (HTTP ${failure.status}). Try again."
                     else -> "Sign-in didn’t finish. Check your browser and try again."
                 }
+                if(failure==null) { message=""; visible.value?.accessDenied=false }
                 if (failure != null) android.util.Log.w("Joyride", "Sign-in failed: " + failure.javaClass.simpleName)
                 visible.value?.refresh()
             }
@@ -413,9 +420,43 @@ class MainActivity : ComponentActivity() {
 
     private fun importAvatar() = avatarPicker.launch("image/*")
 
+    private suspend fun refreshFastModels() {
+        models=withContext(Dispatchers.IO){planApi.models()}
+        selectedModel=models.firstOrNull{it.slug==fastPrefs.getString("model",null)} ?: Phone.fastest(models)
+        selectedModel?.let { fastPrefs.edit().putString("model",it.slug).putString("modelLabel",it.displayName).apply() }
+    }
+    private fun setEngine(fast:Boolean,model:PlanResponses.Model?=null) {
+        if(live || pendingStart || signing)return
+        setup.edit().putString("engine",if(fast)"fast" else "skydive").apply()
+        if(model!=null) {
+            selectedModel=model
+            fastPrefs.edit().putString("model",model.slug).putString("modelLabel",model.displayName).apply()
+        }
+        accessDenied=false;denialPending=false;message="";signInError=null
+        refresh()
+    }
+    private fun chooseEngine() {
+        if(live || pendingStart || signing || loadingModels)return
+        fun showChoices() {
+            val items=mutableListOf("Fast","SkyDive")
+            items.addAll(models.map{it.displayName})
+            dialog=AlertDialog.Builder(this).setTitle("Model").setItems(items.toTypedArray()){_,i->
+                when(i){0->setEngine(true);1->setEngine(false);else->setEngine(true,models[i-2])}
+            }.show()
+        }
+        if(!planLogin.signedIn || models.isNotEmpty()) { showChoices();return }
+        loadingModels=true;refresh()
+        engineScope.launch {
+            try { refreshFastModels() }
+            catch(_:Exception) { message="Could not load Fast models"; }
+            finally { loadingModels=false;if(!isDestroyed){refresh();showChoices()} }
+        }
+    }
+
     private fun options(anchor: View) {
-        if (live || pendingStart || signing || popup != null) return
+        if (live || pendingStart || signing || loadingModels || popup != null) return
         val options = PopupMenu(this, anchor, Gravity.END, 0, R.style.InstantPopupMenu)
+        options.menu.add("Model").setOnMenuItemClickListener { chooseEngine();true }
         options.menu.add("Import Capri artwork").setOnMenuItemClickListener {
             importAvatar()
             true
@@ -440,17 +481,21 @@ class MainActivity : ComponentActivity() {
                 true
             }
         }
-        if (!accessDenied) options.menu.add(R.string.switch_account).setOnMenuItemClickListener {
-            signIn()
-            true
+        if (signedIn && !fastSelected && !accessDenied) options.menu.add(R.string.switch_account).setOnMenuItemClickListener {
+            signIn();true
         }
-        options.menu.add(R.string.sign_out).setOnMenuItemClickListener {
-            accessDenied = false
-            awaitingLogin = false
-            login.signOut()
-            setup.edit().remove("finished").apply()
-            message = ""
-            show(Page.SIGN_IN)
+        if(signedIn && fastSelected) options.menu.add("Clear memory").setOnMenuItemClickListener {
+            fastPrefs.edit().remove("history").apply();true
+        }
+        if(signedIn) options.menu.add(R.string.sign_out).setOnMenuItemClickListener {
+            accessDenied=false;awaitingLogin=false;message=""
+            if(fastSelected) {
+                loadingModels=true;refresh()
+                engineScope.launch {
+                    try { withContext(Dispatchers.IO){planLogin.signOut()} }
+                    finally { fastPrefs.edit().clear().apply();models=emptyList();selectedModel=null;loadingModels=false;refresh() }
+                }
+            } else { login.signOut();refresh() }
             true
         }
         options.setOnDismissListener { popup = null }
@@ -459,10 +504,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startVoice() {
-        if (page != Page.HOME || accessDenied || signing || live || pendingStart) return
+        if (page != Page.HOME || signing || live || pendingStart || loadingModels) return
         offerWidget = false
         message = ""
-        if (!login.signedIn) return show(Page.SIGN_IN)
+        if (!signedIn || accessDenied) { signIn();return }
         pendingStart = true
         controlsWait.begin(SystemClock.uptimeMillis())
         refresh()
@@ -471,9 +516,21 @@ class MainActivity : ComponentActivity() {
     private fun requestVoicePermissions() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MICROPHONE)
-        else share()
+        else launchSelected()
     }
 
+    private fun launchSelected() {
+        if(!fastSelected) {share();return}
+        engineScope.launch {
+            try {
+                if(selectedModel==null)refreshFastModels()
+                val model=selectedModel?:error("No eligible models")
+                if(!pendingStart || !connected || live)return@launch
+                startForegroundService(Intent(this@MainActivity,FastSession::class.java).putExtra("model",model.slug))
+            } catch(e:Exception) {message=if(e is PlanResponses.HttpError && e.status==429)"Plan limit reached" else "Could not start Fast"}
+            finally { pendingStart=false;refresh() }
+        }
+    }
     private fun share() {
         val manager = getSystemService(MediaProjectionManager::class.java)!!
         val prompt = if (Build.VERSION.SDK_INT >= 34) {
@@ -487,7 +544,7 @@ class MainActivity : ComponentActivity() {
     override fun onRequestPermissionsResult(code: Int, names: Array<String>, grants: IntArray) {
         super.onRequestPermissionsResult(code, names, grants)
         if (code != MICROPHONE || !pendingStart) return
-        if (grants.firstOrNull() == PackageManager.PERMISSION_GRANTED) share()
+        if (grants.firstOrNull() == PackageManager.PERMISSION_GRANTED) launchSelected()
         else {
             pendingStart = false
             message = "Allow microphone access to start a voice session."
@@ -539,6 +596,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         avatarScope.cancel()
+        engineScope.cancel()
+        planApi.cancel()
         dialog?.dismiss()
         super.onDestroy()
     }
