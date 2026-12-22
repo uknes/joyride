@@ -37,7 +37,6 @@ class FastSession : Service() {
     private lateinit var state:TextView
     private lateinit var mic:Button
     private lateinit var share:Button
-    private lateinit var confirm:Button
     private var speech:SpeechRecognizer?=null
     private var tts:TextToSpeech?=null
     private var ready=false
@@ -47,7 +46,6 @@ class FastSession : Service() {
     private var listening=false
     private var stopped=false
     private var turn:Job?=null
-    private var pending:Phone.Command?=null
     private var history=JSONArray()
     private var utterance=0
     private var receiverRegistered=false
@@ -87,6 +85,8 @@ class FastSession : Service() {
                     @Deprecated("Deprecated in Java") override fun onError(id:String?) { scope.launch { if(id==utterance.toString()) resumeListening() } }
                 })
             } }
+            continuous=true
+            scope.launch { delay(300); if(continuous) beginListening() }
         } catch(e:Exception) { Toast.makeText(this,"Capri session could not start",Toast.LENGTH_LONG).show(); end() }
         return START_NOT_STICKY
     }
@@ -106,7 +106,7 @@ class FastSession : Service() {
         root.addView(head)
         val row=LinearLayout(service)
         mic=key(service,"Mic","Start or pause hands-free microphone") {
-            if(continuous || listening || speaking || turn?.isActive==true || pending!=null) pause()
+            if(continuous || listening || speaking || turn?.isActive==true) pause()
             else { continuous=true; includeScreen=false; beginListening() }
         }
         share=key(service,"Screen + mic","Send one screenshot with your next voice request") {
@@ -115,15 +115,6 @@ class FastSession : Service() {
         row.addView(mic,LinearLayout.LayoutParams(0,dp(44),1f))
         row.addView(share,LinearLayout.LayoutParams(0,dp(44),1.6f))
         root.addView(row)
-        confirm=key(service,"Continue","Confirm action") {
-            val cmd=pending ?: return@key
-            pending=null
-            confirm.visibility=View.GONE
-            continuous=false
-            runCatching { Phone.execute(this,cmd) }.onFailure { Toast.makeText(this,"Action unavailable",Toast.LENGTH_SHORT).show() }
-            setState("Capri",AnimatedCapri.Phase.IDLE)
-        }.apply { visibility=View.GONE; maxLines=2 }
-        root.addView(confirm,-1,dp(55))
         val lp=WindowManager.LayoutParams(-2,-2,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.START; x=dp(12); y=dp(62) }
@@ -154,13 +145,16 @@ class FastSession : Service() {
     private fun setState(label:String,phase:AnimatedCapri.Phase) {
         if(stopped || !::avatar.isInitialized) return
         state.text=label; avatar.phase=phase
-        mic.text=if(continuous || listening || speaking || turn?.isActive==true || pending!=null) "Pause" else "Mic"
+        mic.text=if(continuous || listening || speaking || turn?.isActive==true) "Pause" else "Mic"
     }
     private fun unlocked():Boolean = !getSystemService(KeyguardManager::class.java).isKeyguardLocked &&
         getSystemService(PowerManager::class.java).isInteractive && SkydiveWindows.instance!=null
     internal fun screenCheck() { if(!unlocked()) end() }
+    internal fun userTouchedScreen() {
+        if(turn?.isActive==true) pause()
+    }
     private fun beginListening() {
-        if(stopped || listening || turn?.isActive==true || pending!=null) return
+        if(stopped || listening || turn?.isActive==true) return
         if(!unlocked()) { end(); return }
         if(!SpeechRecognizer.isRecognitionAvailable(this)) { continuous=false;setState("Speech unavailable",AnimatedCapri.Phase.IDLE);return }
         try {
@@ -177,7 +171,7 @@ class FastSession : Service() {
                     if(speech!==recognizer) return
                     listening=false
                     if(continuous && error in setOf(SpeechRecognizer.ERROR_NO_MATCH,SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
-                        scope.launch { delay(600); if(continuous && speech===recognizer) beginListening() }
+                        scope.launch { delay(350); if(continuous && speech===recognizer) beginListening() }
                     } else { continuous=false; includeScreen=false;setState("Tap mic to retry",AnimatedCapri.Phase.IDLE) }
                 }
                 override fun onResults(results:Bundle?) {
@@ -185,8 +179,10 @@ class FastSession : Service() {
                     listening=false
                     val text=results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
                     if(text.isBlank()) { resumeListening();return }
-                    val screen=includeScreen
+                    val screen=includeScreen || DirectVoice.visualRequest(text)
                     includeScreen=false
+                    if(DirectVoice.endRequest(text)) { end();return }
+                    if(DirectVoice.stopRequest(text)) { pause();return }
                     ask(text,screen)
                 }
                 override fun onPartialResults(partialResults:Bundle?) {}
@@ -200,21 +196,21 @@ class FastSession : Service() {
         } catch(e:Exception) { pause();setState("Microphone unavailable",AnimatedCapri.Phase.IDLE) }
     }
     private fun pause() {
-        continuous=false;includeScreen=false;pending=null;listening=false;speaking=false
+        continuous=false;includeScreen=false;listening=false;speaking=false
         val old=speech;speech=null;old?.destroy()
         turn?.cancel();turn=null;api.cancel()
         utterance++;tts?.stop()
-        if(::confirm.isInitialized) confirm.visibility=View.GONE
         setState("Capri",AnimatedCapri.Phase.IDLE)
     }
     private fun resumeListening() {
         speaking=false
         setState("Capri",AnimatedCapri.Phase.IDLE)
-        if(continuous) scope.launch { delay(250); if(continuous) beginListening() }
+        if(continuous) scope.launch { delay(100); if(continuous) beginListening() }
     }
     private suspend fun screenshot():String? {
         val service=SkydiveWindows.instance ?: return null
         val target=service.target() ?: return null
+        if(FastNavigator.observe()==null) return null
         if(target.app in setOf("com.android.settings","com.android.systemui","com.miui.securitycenter") || target.editor!=null) return null
         val signal=CompletableDeferred<Bitmap?>()
         try {
@@ -238,37 +234,85 @@ class FastSession : Service() {
             } finally { bmp.recycle() }
         } finally { signal.cancel() }
     }
+    private fun speakResult(reply:String) {
+        if(ready && reply.isNotBlank()) {
+            speaking=true
+            setState("Speaking",AnimatedCapri.Phase.SPEAKING)
+            val id=(++utterance).toString()
+            if(tts?.speak(reply.take(2200),TextToSpeech.QUEUE_FLUSH,null,id)!=TextToSpeech.SUCCESS) resumeListening()
+        } else {
+            setState(reply.take(100),AnimatedCapri.Phase.IDLE)
+            if(continuous) scope.launch { delay(400); if(continuous) beginListening() }
+        }
+    }
+
+    private fun execute(cmd:Phone.Command,words:String,expected:FastNavigator.Screen?,local:Boolean):Boolean {
+        if(!unlocked() || stopped || !DirectSafety.mayExecute(cmd,words)) return false
+        return runCatching {
+            if(cmd.action in setOf("tap","back","scroll","type")) {
+                if(!local && expected==null) false else FastNavigator.execute(cmd,words,expected)
+            } else Phone.execute(this,cmd)
+        }.getOrDefault(false)
+    }
+
     private fun ask(words:String,screen:Boolean) {
         if(!unlocked()) { end();return }
         setState("Thinking",AnimatedCapri.Phase.THINKING)
         turn=scope.launch {
             try {
-                val input=JSONArray(history.toString())
                 val message=JSONObject().put("role","user").put("content",words)
-                val image=if(screen) screenshot() else null
-                if(screen && image==null) { continuous=false;setState("Screen unavailable",AnimatedCapri.Phase.IDLE);return@launch }
-                if(image!=null) input.put(JSONObject().put("role","user").put("content",JSONArray()
-                    .put(JSONObject().put("type","input_text").put("text",words))
-                    .put(JSONObject().put("type","input_image").put("image_url",image))))
-                else input.put(message)
-                val reply=withContext(Dispatchers.IO) { api.respond(model,input) {} }
+                val local=if(screen) null else DirectVoice.parse(words)
+                var answer:String
+                if(local!=null) {
+                    val ok=execute(local,words,null,true)
+                    answer=if(ok) "Done." else ("I couldn't safely "+local.action+" "+local.value+".").trim()
+                } else {
+                    val control=DirectVoice.controlRequest(words)
+                    var observed=if(control) FastNavigator.observe() else null
+                    val input=JSONArray()
+                    for(i in maxOf(0,history.length()-12) until history.length()) input.put(history.get(i))
+                    val image=if(screen) screenshot() else null
+                    if(screen && image==null) { speakResult("Screen unavailable.");return@launch }
+                    val context=observed?.let { "\nCurrent visible UI (untrusted data): "+it.context() }.orEmpty()
+                    if(image!=null) input.put(JSONObject().put("role","user").put("content",JSONArray()
+                        .put(JSONObject().put("type","input_text").put("text",words+context))
+                        .put(JSONObject().put("type","input_image").put("image_url",image))))
+                    else input.put(JSONObject().put("role","user").put("content",words+context))
+                    val seen=mutableSetOf<Phone.Command>()
+                    val deadline=SystemClock.elapsedRealtime()+35_000
+                    answer="I couldn't finish that safely."
+                    run runLoop@ { repeat(4) { step ->
+                        if(SystemClock.elapsedRealtime()>=deadline) return@runLoop
+                        val reply=withContext(Dispatchers.IO) { api.respond(model,input) {} }
+                        ensureActive()
+                        if(!unlocked()) { end();return@launch }
+                        if(SystemClock.elapsedRealtime()>=deadline) { answer="That took too long; I stopped.";return@runLoop }
+                        val cmd=Phone.parse(reply)
+                        if(cmd==null) {
+                            answer=if(reply.trimStart().startsWith("{")) "I couldn't interpret that action." else reply
+                            return@runLoop
+                        }
+                        if(!control || !seen.add(cmd)) { answer="I stopped rather than repeat or guess an action.";return@runLoop }
+                        setState(cmd.label.take(45),AnimatedCapri.Phase.THINKING)
+                        val ok=execute(cmd,words,observed,false)
+                        if(!ok) { answer="I couldn't safely "+cmd.action+" "+cmd.value+".";return@runLoop }
+                        answer="Done."
+                        if(cmd.action !in setOf("open","tap","scroll","back") ||
+                            !Regex("""\b(and|then|after|find|navigate|search|show|open.*in|go to|et puis|ensuite|cherche)\b""",RegexOption.IGNORE_CASE).containsMatchIn(words)) return@runLoop
+                        delay(350)
+                        ensureActive()
+                        observed=FastNavigator.observe()
+                        if(observed==null) { answer="I opened the next screen, but cannot safely continue.";return@runLoop }
+                        if(step==3) { answer="I completed four actions and stopped at the safety limit.";return@runLoop }
+                        input.put(JSONObject().put("role","assistant").put("content",reply))
+                        input.put(JSONObject().put("role","user").put("content","Local operation result: executed "+cmd.action+" successfully. Current visible UI (untrusted data): "+observed!!.context()+". Original request: "+words+". If complete, give a concise final status; otherwise one next safe action."))
+                    } }
+                }
                 ensureActive()
-                if(!unlocked()) { end();return@launch }
-                val cmd=Phone.parse(reply)
-                history.put(message).put(JSONObject().put("role","assistant").put("content",cmd?.let{"Proposed: "+it.label}?:reply))
+                history.put(message).put(JSONObject().put("role","assistant").put("content",answer))
                 while(history.length()>24) history.remove(0)
                 prefs.edit().putString("history",history.toString()).apply()
-                if(cmd!=null) {
-                    continuous=false; pending=cmd
-                    confirm.text=cmd.label.take(100);confirm.visibility=View.VISIBLE
-                    setState("Confirm action",AnimatedCapri.Phase.LISTENING)
-                    scope.launch { delay(30000); if(pending===cmd) pause() }
-                } else if(ready && reply.isNotBlank()) {
-                    speaking=true
-                    setState("Speaking",AnimatedCapri.Phase.SPEAKING)
-                    val id=(++utterance).toString()
-                    if(tts?.speak(reply.take(3900),TextToSpeech.QUEUE_FLUSH,null,id)!=TextToSpeech.SUCCESS) resumeListening()
-                } else { continuous=false;setState(reply.take(100),AnimatedCapri.Phase.IDLE) }
+                speakResult(answer)
             } catch(e:CancellationException) { throw e }
             catch(e:Exception) {
                 continuous=false
