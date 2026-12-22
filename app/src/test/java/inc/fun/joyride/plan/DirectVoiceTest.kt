@@ -6,6 +6,8 @@ import org.junit.Test
 class DirectVoiceTest {
     @Test fun localCommands() {
         assertEquals(Phone.Command("open","YouTube"),DirectVoice.parse("Open YouTube"))
+        assertEquals(Phone.Command("open","YouTube"),DirectVoice.parse("Hey Capri, can you open YouTube?"))
+        assertEquals(Phone.Command("tap","Search"),DirectVoice.parse("Capri, tap Search button"))
         assertEquals(Phone.Command("home",""),DirectVoice.parse("go to home screen"))
         assertEquals(Phone.Command("scroll","down"),DirectVoice.parse("scroll down"))
         assertEquals(Phone.Command("timer","300"),DirectVoice.parse("set a timer for 5 minutes"))

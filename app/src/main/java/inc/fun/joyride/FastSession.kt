@@ -43,6 +43,7 @@ class FastSession : Service() {
     private var continuous=false
     private var listening=false
     private var recognitionErrors=0
+    private var preferOnDevice=true
     private var injectedUntil=0L
     private var stopped=false
     private var turn:Job?=null
@@ -134,7 +135,8 @@ class FastSession : Service() {
         try {
             pet?.setPaused(false)
             speech?.destroy()
-            val recognizer=SpeechRecognizer.createSpeechRecognizer(this)
+            val local=preferOnDevice && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
+            val recognizer=if(local) SpeechRecognizer.createOnDeviceSpeechRecognizer(this) else SpeechRecognizer.createSpeechRecognizer(this)
             speech=recognizer
             recognizer.setRecognitionListener(object:RecognitionListener {
                 override fun onReadyForSpeech(params:Bundle?) { if(speech===recognizer) setState("Listening",AnimatedCapri.Phase.LISTENING) }
@@ -145,6 +147,11 @@ class FastSession : Service() {
                 override fun onError(error:Int) {
                     if(speech!==recognizer) return
                     listening=false
+                    if(local && continuous && error in setOf(SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,SpeechRecognizer.ERROR_CLIENT,SpeechRecognizer.ERROR_SERVER)) {
+                        preferOnDevice=false
+                        scope.launch { delay(100); if(continuous && speech===recognizer) beginListening() }
+                        return
+                    }
                     if(continuous && (error in setOf(SpeechRecognizer.ERROR_NO_MATCH,SpeechRecognizer.ERROR_SPEECH_TIMEOUT) ||
                         (error in setOf(SpeechRecognizer.ERROR_RECOGNIZER_BUSY,SpeechRecognizer.ERROR_NETWORK,SpeechRecognizer.ERROR_NETWORK_TIMEOUT,SpeechRecognizer.ERROR_AUDIO) && ++recognitionErrors<4))) {
                         scope.launch { delay(if(error in setOf(SpeechRecognizer.ERROR_NO_MATCH,SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) 180 else 700); if(continuous && speech===recognizer) beginListening() }
@@ -154,7 +161,7 @@ class FastSession : Service() {
                     if(speech!==recognizer) return
                     listening=false
                     recognitionErrors=0
-                    val text=results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
+                    val text=DirectVoice.normalize(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty())
                     if(text.isBlank()) { resumeListening();return }
                     val screen=DirectVoice.visualRequest(text)
                     if(DirectVoice.endRequest(text)) { end();return }

@@ -3,21 +3,22 @@ package inc.`fun`.joyride.plan
 /** Conservative fast path: no network round trip for an unambiguous single spoken command. */
 internal object DirectVoice {
     private val multiple = Regex("""\b(and|then|after that|et puis|ensuite|puis)\b""",RegexOption.IGNORE_CASE)
+    fun normalize(words:String):String = words.trim().replace(Regex("""^(?:(?:hey|hi|okay|ok)\s+)?capri[,:!]?\s+""",RegexOption.IGNORE_CASE),"").replace(Regex("""^(?:(?:please|can you|could you|would you)\s+)+""",RegexOption.IGNORE_CASE),"").trim()
     fun controlRequest(words:String):Boolean = Regex(
         """^(?:(?:please|can you|could you|would you)\s+)*(open|launch|start|go|back|home|scroll|swipe|tap|click|press|select|choose|type|show|search|find|navigate|google|maps|set a timer|set timer|dial|call|send a text|text|read the screen|look at|ouvre|ouvrir|lance|retour|défile|clique|cherche|va)\b""",
-        RegexOption.IGNORE_CASE).containsMatchIn(words.trim())
+        RegexOption.IGNORE_CASE).containsMatchIn(normalize(words))
     fun visualRequest(words:String):Boolean = Regex("""\b((read|describe|look at|see|what is on|what's on) (the |my |this )?(screen|écran)|what do you see|what can you see|lis l'écran)\b""",RegexOption.IGNORE_CASE).containsMatchIn(words)
     fun query(words:String):String?=Regex("""\b(?:search(?:\s+for)?|look\s+for|find)\s+(.{1,180})$""",RegexOption.IGNORE_CASE).find(words.trim())?.groupValues?.get(1)?.trim()?.trimEnd('.','!','?')
     fun stopRequest(words:String):Boolean = words.trim().lowercase().trimEnd('!','.','?') in setOf("stop","stop capri","pause","pause capri","stop listening","arrête","arrête capri")
     fun endRequest(words:String):Boolean = words.trim().lowercase().trimEnd('!','.','?') in setOf("end session","end capri session","quit capri","goodbye capri","ferme capri")
     data class Step(val words:String,val command:Phone.Command)
     fun sequence(words:String):List<Step>? {
-        val clauses=words.trim().split(Regex("""\s+(?:and then|and|then|et puis|ensuite|puis)\s+(?=(?:please\s+)?(?:open|launch|tap|click|press|type|scroll|swipe|go|back|home|google|navigate|set|dial|ouvre|lance|clique)\b)""",RegexOption.IGNORE_CASE))
+        val clauses=normalize(words).split(Regex("""\s+(?:and then|and|then|et puis|ensuite|puis)\s+(?=(?:please\s+)?(?:open|launch|tap|click|press|type|scroll|swipe|go|back|home|google|navigate|set|dial|ouvre|lance|clique)\b)""",RegexOption.IGNORE_CASE))
         if(clauses.size !in 1..4) return null
         return clauses.map { Step(it,parse(it)?:return null) }
     }
     fun parse(words:String):Phone.Command? {
-        val text=words.trim().trimEnd('.','!').replace(Regex("^please\\s+",RegexOption.IGNORE_CASE),"")
+        val text=normalize(words).trimEnd('.','!','?')
         if(multiple.containsMatchIn(text)) return null
         val low=text.lowercase()
         return when(low) {
@@ -41,7 +42,7 @@ internal object DirectVoice {
                 val pair=rules.firstNotNullOfOrNull { (regex,action) -> regex.matchEntire(text)?.let { action to it.groupValues[1].trim() } }
                 if(pair!=null) {
                     if(pair.first in setOf("tap","open") && Regex("""^(?:it|this|that|the one|the app|the icon)(?:\s.*)?$""",RegexOption.IGNORE_CASE).matches(pair.second))return null
-                    return Phone.validated(pair.first,pair.second)
+                    return Phone.validated(pair.first,if(pair.first=="tap")pair.second.replace(Regex("""\s+button$""",RegexOption.IGNORE_CASE),"") else pair.second)
                 }
                 val timer=Regex("^set (?:a )?timer (?:for )?(\\d{1,5}) (seconds?|minutes?|hours?)$",RegexOption.IGNORE_CASE).matchEntire(text)
                 if(timer!=null) {
