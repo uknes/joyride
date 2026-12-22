@@ -15,9 +15,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - uses: android-actions/setup-android@v3
-      - name: Install Android SDK
-        run: sdkmanager "platforms;android-37"
+      - name: Ensure Android SDK 37 is installed
+        run: |
+          if [ ! -f "$ANDROID_HOME/platforms/android-37/android.jar" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37"
+          fi
       - name: Test command protocol
         run: node --test tests/*.test.mjs
       - name: Compile and test Android
