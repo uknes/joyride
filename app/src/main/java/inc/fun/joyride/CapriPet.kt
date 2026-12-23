@@ -8,7 +8,7 @@ import inc.`fun`.joyride.plan.FastNavigator
 import kotlin.math.*
 
 /** Transparent pet layer. Positions are real screen coordinates, never touch targets by themselves. */
-internal class CapriPet(context:Context):View(context) {
+internal class CapriPet(context:Context, private val launcher:Boolean = false):View(context) {
     private data class Pose(val image:Int,val anchorX:Float,val anchorY:Float)
     private val ground=Pose(R.drawable.capri_neutral,627f,1166f)
     private val sit=Pose(R.drawable.capri_pose_sit_edge,599f,773f)
@@ -34,7 +34,7 @@ internal class CapriPet(context:Context):View(context) {
     private var nextChoice=0L
     private var paused=false
     private val d=resources.displayMetrics.density
-    private val spriteSize=158*d
+    private val spriteSize=(if(launcher) 210 else 158)*d
     private val margin=8*d
     var phase=AnimatedCapri.Phase.IDLE
         set(value) {
@@ -70,12 +70,12 @@ internal class CapriPet(context:Context):View(context) {
     }
     private fun choose(now:Long) {
         nextChoice=now+6800+(step%3)*900
-        if(paused || now<actionUntil || width<spriteSize || height<spriteSize*2) return
+        if(paused || now<actionUntil || width<spriteSize || height<spriteSize*1.2f) return
         val minY=spriteSize*.68f
         val maxY=height-70*d
         val minX=spriteSize*.36f
         val maxX=width-minX
-        val perches=FastNavigator.perches().filter{it.top>=minY && it.top<=maxY && it.exactCenterX() in minX..maxX}
+        val perches=(if(launcher) emptyList<Rect>() else FastNavigator.perches()).filter{it.top>=minY && it.top<=maxY && it.exactCenterX() in minX..maxX}
         val n=step++
         when {
             perches.isNotEmpty() && n%5!=3 -> {
@@ -121,7 +121,7 @@ internal class CapriPet(context:Context):View(context) {
         paint.color=Color.WHITE
         paint.alpha=255
         canvas.drawBitmap(bitmap(res),null,RectF(x,y,x+size,y+size),paint)
-        if(!paused) {
+        if(!paused && !launcher) {
             paint.color=when(phase){AnimatedCapri.Phase.THINKING->0xffffbb63.toInt();AnimatedCapri.Phase.SPEAKING->0xffff567d.toInt();else->0xff80ffc3.toInt()}
             canvas.drawCircle((anchor.x+spriteSize*.29f).coerceIn(margin,width-margin),(y+spriteSize*.19f).coerceIn(margin,height-margin),2.4f*d,paint)
         }
