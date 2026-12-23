@@ -19,6 +19,7 @@ import android.view.animation.OvershootInterpolator
 import android.widget.*
 import androidx.core.net.toUri
 import inc.`fun`.joyride.AccessGuide
+import inc.`fun`.joyride.CapriPet
 import inc.`fun`.joyride.CapriAvatar
 import inc.`fun`.joyride.R
 import kotlin.math.roundToInt
@@ -291,7 +292,7 @@ internal class HomeView(context: Context, start: () -> Unit, options: (View) -> 
         }
         addView(header, MATCH_PARENT, WRAP_CONTENT)
         addView(content, LayoutParams(MATCH_PARENT, WRAP_CONTENT, 1f))
-        content.addView(context.avatar(), LayoutParams(MATCH_PARENT, context.dp(180), 1f))
+        content.addView(CapriPet(context, launcher = true), LayoutParams(MATCH_PARENT, context.dp(180), 1f))
         content.addView(mode, MATCH_PARENT, WRAP_CONTENT)
         content.addView(status, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(12); bottomMargin = context.dp(12) })
         content.addView(button, MATCH_PARENT, WRAP_CONTENT)
