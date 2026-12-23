@@ -163,7 +163,7 @@ class MainActivity : ComponentActivity() {
         when (page) {
             Page.SIGN_IN -> show(Page.HOME)
             Page.ACCESS -> {
-                if (accessStep != AccessStep.INTRO && controlsEnabled) return finishSetup()
+                if (accessStep != AccessStep.INTRO && connected) return finishSetup()
                 when (accessStep) {
                     AccessStep.RETRY -> showAccessGuide()
                     AccessStep.GUIDE -> {
@@ -205,7 +205,7 @@ class MainActivity : ComponentActivity() {
             } else {
                 val title = "Enable phone controls"
                 val controls = getString(R.string.controls_name)
-                if (controlsEnabled) view.show(title, "You can turn off $controls in Accessibility at any time.", "Continue")
+                if (connected) view.show(title, "You can turn off $controls in Accessibility at any time.", "Continue")
                 else if (accessStep != AccessStep.INTRO)
                     view.showAccessHelp(accessStep == AccessStep.RETRY, ::openAppInfo, ::showAccessGuide, accessGuide)
                 else view.show(title, getString(R.string.enable_controls, controls),
@@ -221,11 +221,14 @@ class MainActivity : ComponentActivity() {
                     main.removeCallbacks(reconnectTimeout)
                     when (controlsWait.advance(SystemClock.uptimeMillis(), connected, controlsEnabled)) {
                         ControlsWait.Result.ENABLE -> return show(Page.ACCESS)
-                        ControlsWait.Result.WAIT -> main.postAtTime(reconnectTimeout, controlsWait.deadline)
+                        ControlsWait.Result.WAIT -> main.postAtTime(reconnectTimeout, minOf(controlsWait.deadline, SystemClock.uptimeMillis()+250L))
                         ControlsWait.Result.READY -> requestVoicePermissions()
                         ControlsWait.Result.TIMEOUT -> {
                             pendingStart = false
-                            message = getString(R.string.controls_timeout)
+                            message = "Turn Capri Controls off and on in Accessibility, then retry."
+                            accessStep = AccessStep.INTRO
+                            show(Page.ACCESS)
+                            return
                         }
                         ControlsWait.Result.IDLE -> Unit
                     }
@@ -347,7 +350,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun enableAccess() {
-        if (controlsEnabled) return finishSetup()
+        if (connected) return finishSetup()
         try {
             // Stock Settings scrolls to and highlights this preference. Other Settings apps can ignore it.
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
